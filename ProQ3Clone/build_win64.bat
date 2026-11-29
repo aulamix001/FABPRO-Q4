@@ -11,7 +11,7 @@ echo ============================================================
 
 set "JUCE_PATH="
 if not "%JUCE_DIR%"=="" (
-    set "JUCE_PATH=-DJUCE_DIR=%JUCE_DIR%"
+    set JUCE_PATH="-DJUCE_DIR=%JUCE_DIR%"
 )
 
 cmake -B build -G "Visual Studio 17 2022" -A x64 %JUCE_PATH%

@@ -8,3 +8,6 @@
 - Correção da sincronização do buffer de FFT e redução de recálculo no solo.
 - Indicação de Zero Latency na interface para refletir o modo de processamento disponível.
 - CTest com suíte original e testes do processador real. Workflow Windows x64 movido para a raiz reconhecida pelo GitHub Actions.
+- Capacidade ampliada para 32 bandas com novos parâmetros anexados após os parâmetros legados e migração de sessões de 24 bandas.
+- Constantes temporais do detector calculadas por banda e bloco. Cache dos parâmetros globais evita buscas por string no callback.
+- Presets de fábrica passam pelo processador, com setas de navegação funcionais e callback protegido contra fechamento do editor.

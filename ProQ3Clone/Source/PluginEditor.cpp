@@ -558,6 +558,34 @@ double ProQ3AudioProcessorEditor::parseFrequencyTextInput (const juce::String& t
 //==============================================================================
 // Editor Principal do FabFilter Pro-Q 3
 //==============================================================================
+namespace
+{
+    constexpr std::array<const char*, static_cast<size_t> (ProQ3AudioProcessor::FactoryPreset::count)> factoryPresetNames {
+        "Flat", "Dynamic De-Esser 6 kHz", "Mastering Tilt", "Clear All Bands"
+    };
+}
+
+void ProQ3AudioProcessorEditor::selectFactoryPreset (int index)
+{
+    audioProcessor.loadFactoryPreset (static_cast<ProQ3AudioProcessor::FactoryPreset> (index));
+    activeFactoryPreset = index;
+    presetNameButton.setButtonText (factoryPresetNames[static_cast<size_t> (index)]);
+    attachFloatingControlsToBand (audioProcessor.getSelectedBandIndex());
+    repaint();
+}
+
+void ProQ3AudioProcessorEditor::stepFactoryPreset (int step)
+{
+    const int presetCount = static_cast<int> (factoryPresetNames.size());
+    if (activeFactoryPreset < 0)
+    {
+        selectFactoryPreset (step > 0 ? 0 : presetCount - 1);
+        return;
+    }
+
+    selectFactoryPreset ((activeFactoryPreset + step + presetCount) % presetCount);
+}
+
 ProQ3AudioProcessorEditor::ProQ3AudioProcessorEditor (ProQ3AudioProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p)
 {
@@ -587,56 +615,26 @@ ProQ3AudioProcessorEditor::ProQ3AudioProcessorEditor (ProQ3AudioProcessor& p)
     copyButton.onClick = [this] { audioProcessor.copyActiveToInactiveState(); };
 
     addAndMakeVisible (prevPresetButton);
-    prevPresetButton.onClick = [this] { presetNameButton.setButtonText ("Default"); };
+    prevPresetButton.onClick = [this] { stepFactoryPreset (-1); };
 
     addAndMakeVisible (presetNameButton);
     presetNameButton.onClick = [this]
     {
-        juce::PopupMenu m;
-        m.addItem (1, "Default (Flat 1 Band @ 1000 Hz)");
-        m.addItem (2, "Dynamic De-Esser Bell (6 kHz, Q=3.0, Gain=0 dB, Dyn=-6 dB)");
-        m.addItem (3, "Flat Tilt Mastering (+1.5 dB @ 1 kHz)");
-        m.addItem (4, "Clear All 24 Bands");
+        juce::PopupMenu menu;
+        for (size_t i = 0; i < factoryPresetNames.size(); ++i)
+            menu.addItem (static_cast<int> (i) + 1, factoryPresetNames[i],
+                          true, static_cast<int> (i) == activeFactoryPreset);
 
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetNameButton),
-            [this] (int res)
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetNameButton),
+            [editor = juce::Component::SafePointer<ProQ3AudioProcessorEditor> (this)] (int result)
             {
-                if (res == 0) return;
-                audioProcessor.undoManager.beginNewTransaction ("Load Preset");
-
-                for (int i = 0; i < ProQ3AudioProcessor::kMaxBands; ++i)
-                {
-                    if (auto* pu = audioProcessor.apvts.getParameter (ProQ3AudioProcessor::getBandParamID (i, "used")))
-                        pu->setValueNotifyingHost (0.0f);
-                }
-
-                if (res == 1)
-                {
-                    audioProcessor.activateFirstFreeBand (1000.0f, 0.0f, 1.0f, ProQ3AudioProcessor::kShapeBell, 0.0f);
-                    presetNameButton.setButtonText ("Default");
-                }
-                else if (res == 2)
-                {
-                    audioProcessor.activateFirstFreeBand (6000.0f, 0.0f, 3.0f, ProQ3AudioProcessor::kShapeBell, -6.0f);
-                    presetNameButton.setButtonText ("Dynamic De-Esser 6 kHz");
-                }
-                else if (res == 3)
-                {
-                    audioProcessor.activateFirstFreeBand (1000.0f, 1.5f, 1.0f, ProQ3AudioProcessor::kShapeFlatTilt, 0.0f);
-                    presetNameButton.setButtonText ("Flat Tilt Mastering");
-                }
-                else if (res == 4)
-                {
-                    audioProcessor.setSelectedBandIndex (-1);
-                    presetNameButton.setButtonText ("Clean Slate");
-                }
-                attachFloatingControlsToBand (audioProcessor.getSelectedBandIndex());
-                repaint();
+                if (result > 0 && editor != nullptr)
+                    editor->selectFactoryPreset (result - 1);
             });
     };
 
     addAndMakeVisible (nextPresetButton);
-    nextPresetButton.onClick = [this] { presetNameButton.onClick(); };
+    nextPresetButton.onClick = [this] { stepFactoryPreset (1); };
 
     addAndMakeVisible (helpButton);
     helpButton.setClickingTogglesState (true);
@@ -2028,7 +2026,7 @@ void ProQ3AudioProcessorEditor::drawEqCurvesAndBandNodes (juce::Graphics& g, juc
     g.setColour (globalBypass ? juce::Colour (0xff7e7352) : kYellowCurve);
     g.strokePath (totalLiveCurve, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    // 3. Nós numerados das bandas ativas (1 a 24) + Indicador de Dynamic Range no display
+    // 3. Nós numerados das bandas ativas + Indicador de Dynamic Range no display
     g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
     for (int b = 0; b < ProQ3AudioProcessor::kMaxBands; ++b)
     {

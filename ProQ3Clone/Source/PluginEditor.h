@@ -132,6 +132,8 @@ private:
     static double snapFrequencyToNearestSemitone (double freqHz) noexcept;
 
     void attachFloatingControlsToBand (int bandIndex);
+    void selectFactoryPreset (int index);
+    void stepFactoryPreset (int step);
     void updateFloatingControlsVisibilityAndValues();
     void stepSelectedBand (int delta);
 
@@ -165,7 +167,8 @@ private:
     juce::TextButton abButton    { "A/B" };
     juce::TextButton copyButton  { "Copy" };
     juce::TextButton prevPresetButton { "<" };
-    juce::TextButton presetNameButton { "Default" };
+    juce::TextButton presetNameButton { "Presets" };
+    int activeFactoryPreset = -1;
     juce::TextButton nextPresetButton { ">" };
     juce::TextButton helpButton  { "? Help" };
 

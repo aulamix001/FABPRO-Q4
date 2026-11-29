@@ -1,8 +1,10 @@
 #include "PluginProcessor.h"
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 #include <type_traits>
 
 namespace
@@ -180,13 +182,161 @@ void verifyExternalSidechain()
     processor->releaseResources();
 }
 
+void verifyExtendedSlotsAndLegacyState()
+{
+    auto processor = std::make_unique<ProQ3AudioProcessor>();
+    const auto& parameters = processor->getParameters();
+    const auto* firstGlobal = dynamic_cast<juce::RangedAudioParameter*> (parameters[24 * 14]);
+    const auto* firstAdded = dynamic_cast<juce::RangedAudioParameter*> (parameters[24 * 14 + 11]);
+    require (firstGlobal != nullptr && firstGlobal->getParameterID() == "global_output_gain",
+             "Original global parameters were reordered");
+    require (firstAdded != nullptr && firstAdded->getParameterID() == "band25_used",
+             "New slot parameters were not appended");
+
+    setParameter (*processor, "band24_gain", 2.5f);
+    auto legacyState = processor->apvts.copyState();
+    for (int i = legacyState.getNumChildren(); --i >= 0;)
+    {
+        const auto id = legacyState.getChild (i).getProperty ("id").toString();
+        if (id.startsWith ("band") && id.substring (4, 6).getIntValue() >= 25)
+            legacyState.removeChild (i, nullptr);
+    }
+    juce::MemoryBlock legacyBinary;
+    juce::AudioProcessor::copyXmlToBinary (*legacyState.createXml(), legacyBinary);
+
+    for (int i = 1; i < 32; ++i)
+        require (processor->activateFirstFreeBand (1100.0f, 1.0f, 1.0f,
+                                                   ProQ3AudioProcessor::kShapeBell) == i,
+                 "Could not activate all 32 bands in order");
+    require (processor->activateFirstFreeBand (1000.0f, 0.0f, 1.0f,
+                                               ProQ3AudioProcessor::kShapeBell) == -1,
+             "Allocator accepted a band past the last slot");
+    juce::MemoryBlock extendedBinary;
+    processor->getStateInformation (extendedBinary);
+
+    processor->setStateInformation (legacyBinary.getData(), static_cast<int> (legacyBinary.getSize()));
+    require (std::abs (processor->getBandParameters (23).gainDb - 2.5) < 0.001,
+             "Legacy band gain was not restored");
+    for (int band = 24; band < 32; ++band)
+        require (! processor->getBandParameters (band).used,
+                 "Legacy state inherited an active extended band");
+
+    processor->setStateInformation (extendedBinary.getData(), static_cast<int> (extendedBinary.getSize()));
+    require (processor->getBandParameters (31).used, "Extended state lost slot 32");
+    require (std::abs (processor->getBandParameters (31).gainDb - 1.0) < 0.001,
+             "Extended state lost slot 32 gain");
 }
 
-int main()
+void verifyFactoryPresets()
+{
+    using Processor = ProQ3AudioProcessor;
+    auto processor = std::make_unique<Processor>();
+    setParameter (*processor, "band32_used", 1.0f);
+    setParameter (*processor, "band01_dyn_ext_sc", 1.0f);
+    setParameter (*processor, "global_output_gain", -2.0f);
+
+    processor->loadFactoryPreset (Processor::FactoryPreset::deEsser);
+    auto band = processor->getBandParameters (0);
+    require (band.used && std::abs (band.freqHz - 6000.0) < 0.05 && band.dynAutoThresh
+             && ! band.dynExtSidechain && std::abs (band.dynRangeDb + 6.0) < 0.001,
+             "De-esser preset did not set its processing parameters");
+    require (! processor->getBandParameters (31).used, "Preset did not clear slot 32");
+    require (std::abs (*processor->apvts.getRawParameterValue ("global_output_gain") + 2.0f) < 0.001f,
+             "Band preset overwrote the output trim");
+
+    processor->loadFactoryPreset (Processor::FactoryPreset::masteringTilt);
+    band = processor->getBandParameters (0);
+    require (band.used && band.shape == Processor::kShapeFlatTilt && std::abs (band.gainDb - 1.5) < 0.001,
+             "Mastering Tilt preset did not set its processing parameters");
+
+    processor->loadFactoryPreset (Processor::FactoryPreset::empty);
+    require (processor->getSelectedBandIndex() == -1, "Clear All Bands retained a selection");
+    for (int i = 0; i < Processor::kMaxBands; ++i)
+        require (! processor->getBandParameters (i).used, "Clear All Bands retained an active band");
+
+    processor->loadFactoryPreset (Processor::FactoryPreset::flat);
+    band = processor->getBandParameters (0);
+    require (band.used && band.shape == Processor::kShapeBell && std::abs (band.gainDb) < 0.001,
+             "Flat preset did not restore a neutral Bell");
+}
+
+void benchmarkProcessor (int instanceCount, bool dynamic)
+{
+    constexpr double sampleRate = 48000.0;
+    constexpr int blockSize = 256;
+    constexpr int timedBlocks = 500;
+    juce::AudioBuffer<float> dry (4, blockSize);
+    juce::AudioBuffer<float> audio (4, blockSize);
+    dry.clear();
+    for (int sample = 0; sample < blockSize; ++sample)
+    {
+        const auto sine = 0.2f * std::sin (juce::MathConstants<float>::twoPi * 5.0f
+                                          * static_cast<float> (sample) / blockSize);
+        dry.setSample (0, sample, sine);
+        dry.setSample (1, sample, sine);
+    }
+    juce::MidiBuffer midi;
+    std::vector<std::unique_ptr<ProQ3AudioProcessor>> processors;
+    for (int index = 0; index < instanceCount; ++index)
+    {
+        auto processor = std::make_unique<ProQ3AudioProcessor>();
+        setParameter (*processor, "band01_used", 0.0f);
+        for (int band = 0; band < ProQ3AudioProcessor::kMaxBands; ++band)
+        {
+            const auto frequency = 240.0f + 55.0f * static_cast<float> (band);
+            require (processor->activateFirstFreeBand (frequency, 0.5f, 1.0f,
+                                                       ProQ3AudioProcessor::kShapeBell,
+                                                       dynamic ? -3.0f : 0.0f) == band,
+                     "Could not activate benchmark band");
+        }
+        processor->prepareToPlay (sampleRate, blockSize);
+        processors.push_back (std::move (processor));
+    }
+
+    const auto runBlock = [&]
+    {
+        for (const auto& processor : processors)
+        {
+            for (int channel = 0; channel < 4; ++channel)
+                audio.copyFrom (channel, 0, dry, channel, 0, blockSize);
+            processor->processBlock (audio, midi);
+        }
+    };
+    for (int i = 0; i < 100; ++i)
+        runBlock();
+
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < timedBlocks; ++i)
+        runBlock();
+    const auto elapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count();
+
+    require (std::isfinite (audio.getSample (0, blockSize - 1)), "Invalid benchmark output");
+    const auto deadlineMs = 1000.0 * blockSize / sampleRate;
+    const auto blockMs = 1000.0 * elapsed / timedBlocks;
+    std::cout << instanceCount << (dynamic ? " dynamic" : " static")
+              << " instance(s), " << blockMs << " ms/block, "
+              << blockMs / deadlineMs * 100.0 << "% of block period\n";
+}
+
+}
+
+int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
     try
     {
+        if (argc == 2 && std::string_view (argv[1]) == "--benchmark")
+        {
+            for (const int instanceCount : { 1, 8 })
+            {
+                benchmarkProcessor (instanceCount, false);
+                benchmarkProcessor (instanceCount, true);
+            }
+            return 0;
+        }
+
+        verifyExtendedSlotsAndLegacyState();
+        verifyFactoryPresets();
         verifyDoublePathAndStateReset();
         verifyExternalSidechain();
         for (const double sampleRate : { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 })
@@ -200,7 +350,7 @@ int main()
                 }
             }
         }
-        std::cout << "140 format/rate/block/layout combinations and double-path, state and sidechain checks passed\n";
+        std::cout << "140 format/rate/block/layout combinations and double-path, state, slot, preset and sidechain checks passed\n";
     }
     catch (const std::exception& error)
     {

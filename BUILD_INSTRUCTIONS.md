@@ -13,7 +13,7 @@ cmake --build ProQ3Clone/build --config Release --parallel 3
 ctest --test-dir ProQ3Clone/build -C Release --output-on-failure --no-tests=error
 ```
 
-O pacote VST3 fica em `ProQ3Clone/build/ProQ3Clone_artefacts/Release/VST3/FABPRO-Q4.vst3`. A automação em `.github/workflows/build_windows_vst3.yml` executa o build CMake, CTest, pluginval e empacota o artefato.
+O pacote VST3 fica em `ProQ3Clone/build/ProQ3Clone_artefacts/Release/VST3/FABPRO-Q4.vst3`. A automação em `.github/workflows/build_windows_vst3.yml` executa o build CMake, CTest, pluginval, Steinberg Validator e empacota o artefato.
 
 ## Linux na instância Codex configurada
 

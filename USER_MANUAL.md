@@ -1,0 +1,29 @@
+# FABPRO-Q4
+
+Esta documentação cobre a versão em desenvolvimento com 32 bandas. O alvo de distribuição é o VST3 para Windows x64. Consulte BUILD_INSTRUCTIONS.md para gerar o pacote e TEST_REPORT.md para saber em quais plataformas a versão foi validada.
+
+## Editar uma banda
+
+- Faça duplo clique no gráfico para criar uma banda. Arraste o ponto horizontalmente para mudar frequência e verticalmente para ajustar ganho. Use Shift durante o arraste para um ajuste mais fino.
+- Selecione um ponto para abrir os controles de tipo, inclinação, frequência, ganho, Q e roteamento estéreo. Use o menu de contexto para opções como inversão de ganho e ativação da dinâmica.
+- Use Alt+clique no ponto para alternar o bypass da banda. Os controles de saída e bypass geral ficam abaixo do gráfico.
+- Use Solo da banda para monitorar sua região. Em estéreo, escolha Stereo, Left, Right, Mid ou Side conforme o sinal que deseja processar.
+
+## Usar a dinâmica
+
+O centro do controle de ganho ajusta o ganho estático. O anel externo ajusta a variação máxima que a dinâmica pode acrescentar. Valores negativos permitem reduzir ganho quando o detector cruza o limiar. Valores positivos permitem aumentá-lo.
+
+O modo Auto adapta a referência ao sinal recente. Para acionar o detector por outra pista, conecte a saída dessa pista ao barramento Sidechain na DAW, selecione o limiar manual e ative External Sidechain na banda. Os nomes e o modo de conectar o barramento dependem do host.
+
+## Presets iniciais
+
+| Preset | Ajuste carregado |
+| --- | --- |
+| Flat | Uma banda Bell neutra a 1 kHz. |
+| Dynamic De-Esser 6 kHz | Bell a 6 kHz, Q 3, ganho estático neutro, faixa dinâmica de −6 dB e limiar automático. Ponto de partida que pode ser ajustado ao material. |
+| Mastering Tilt | Uma banda Flat Tilt de +1,5 dB. |
+| Clear All Bands | Desativa todas as bandas. |
+
+Use o menu Presets ou as setas laterais. Um preset substitui as bandas e preserva controles globais como ganho de saída. A/B alterna entre dois conjuntos de ajustes da instância. A sessão da DAW guarda os parâmetros ativos.
+
+O processamento usa filtros IIR com latência fixa reportada de zero amostras. O analisador existente mostra o espectro nos pontos de captura configurados. Modos FIR, processamento espectral, perfis do assistente e exportação de biblioteca de presets ainda estão pendentes.

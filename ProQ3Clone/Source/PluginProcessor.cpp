@@ -4,6 +4,7 @@
 
 namespace
 {
+    constexpr int legacyBandCount = 24;
     constexpr double kPi = 3.1415926535897932384626433832795;
 
     // Número de seções de 2ª ordem em cascata de acordo com o Slope do Pro-Q 3
@@ -52,7 +53,14 @@ ProQ3AudioProcessor::ProQ3AudioProcessor()
     }
 
     stateA = apvts.copyState();
-    stateB = apvts.copyState();
+    stateB = stateA.createCopy();
+
+    for (const auto& parameterState : stateA)
+    {
+        const auto id = parameterState.getProperty ("id").toString();
+        if (id.startsWith ("band") && id.substring (4, 6).getIntValue() > legacyBandCount)
+            extendedBandDefaults.appendChild (parameterState.createCopy(), nullptr);
+    }
 }
 
 ProQ3AudioProcessor::~ProQ3AudioProcessor() = default;
@@ -146,13 +154,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout ProQ3AudioProcessor::createP
         "Stereo", "Left", "Right", "Mid", "Side"
     };
 
-    const std::array<float, kMaxBands> defaultFreqs {
+    const std::array<float, legacyBandCount> defaultFreqs {
         1000.0f, 100.0f, 250.0f, 500.0f, 2000.0f, 4000.0f, 8000.0f, 12000.0f,
         50.0f,   80.0f,  160.0f, 320.0f, 640.0f,  1250.0f, 2500.0f, 5000.0f,
         10000.0f, 16000.0f, 40.0f, 125.0f, 800.0f, 1600.0f, 3150.0f, 6300.0f
     };
 
-    for (int i = 0; i < kMaxBands; ++i)
+    const auto appendBand = [&] (int i)
     {
         const juce::String prefix = "Band " + juce::String (i + 1) + " ";
         const bool defaultUsed = (i == 0);
@@ -178,7 +186,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ProQ3AudioProcessor::createP
             juce::ParameterID { getBandParamID (i, "freq"), 1 },
             prefix + "Frequency",
             freqRange,
-            defaultFreqs[static_cast<size_t> (i)],
+            i < legacyBandCount ? defaultFreqs[static_cast<size_t> (i)] : 1000.0f,
             juce::AudioParameterFloatAttributes().withLabel ("Hz")));
 
         params.push_back (std::make_unique<juce::AudioParameterFloat> (
@@ -240,7 +248,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout ProQ3AudioProcessor::createP
             juce::ParameterID { getBandParamID (i, "dyn_ext_sc"), 1 },
             prefix + "External Side Chain",
             false));
-    }
+    };
+
+    for (int i = 0; i < legacyBandCount; ++i)
+        appendBand (i);
 
     // Controles globais da barra inferior
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
@@ -303,6 +314,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout ProQ3AudioProcessor::createP
         juce::ParameterID { "piano_display", 1 },
         "Piano Display",
         false));
+
+    // Append new band parameters after the original global parameters.
+    for (int i = legacyBandCount; i < kMaxBands; ++i)
+        appendBand (i);
 
     return { params.begin(), params.end() };
 }
@@ -395,17 +410,13 @@ ProQ3AudioProcessor::BandParameters ProQ3AudioProcessor::getBandParameters (int 
     return bp;
 }
 
-void ProQ3AudioProcessor::computeBandDetectorCoeffs (double freqHz, double q, double sampleRate, BiquadCoeffs& outCoeffs) noexcept
+void ProQ3AudioProcessor::prepareBandDetector (const BandParameters& bp,
+                                                BandDynamicState& state,
+                                                double sampleRate) noexcept
 {
-    if (sampleRate <= 0.0)
-    {
-        outCoeffs = BiquadCoeffs {};
-        return;
-    }
-
-    // Manual Pro-Q 3 p. 13: "Internally, the dynamic EQ process will trigger on a band-limited version of the plug-in's input, according to the frequency range the band works on."
-    const double f0 = juce::jlimit (15.0, 0.49 * sampleRate, freqHz);
-    const double detQ = juce::jlimit (0.35, 12.0, q * 0.7071067811865475);
+    const double f0 = juce::jlimit (10.0, 0.495 * sampleRate, bp.freqHz);
+    const double detQ = juce::jlimit (0.35, 12.0, bp.q * 0.7071067811865475);
+    auto& outCoeffs = state.detectorBpCoeffs;
     const double w0 = 2.0 * kPi * f0 / sampleRate;
     const double alpha = std::sin (w0) / (2.0 * detQ);
     const double invA0 = 1.0 / (1.0 + alpha);
@@ -415,12 +426,20 @@ void ProQ3AudioProcessor::computeBandDetectorCoeffs (double freqHz, double q, do
     outCoeffs.b2 = -alpha * invA0;
     outCoeffs.a1 = (-2.0 * std::cos (w0)) * invA0;
     outCoeffs.a2 = (1.0 - alpha) * invA0;
+
+    const double freqScale = juce::jlimit (0.35, 2.5, std::sqrt (1000.0 / juce::jmax (20.0, bp.freqHz)));
+    const double attackSec  = 0.0035 * freqScale;
+    const double releaseSec = 0.0550 * freqScale;
+
+    state.attackCoeff = std::exp (-1.0 / juce::jmax (1.0, attackSec * sampleRate));
+    state.releaseCoeff = std::exp (-1.0 / juce::jmax (1.0, releaseSec * sampleRate));
+
+    state.autoReferenceCoeff = std::exp (-1.0 / juce::jmax (1.0, 0.35 * sampleRate));
 }
 
 double ProQ3AudioProcessor::processDynamicEnvelopeSample (const BandParameters& bp,
                                                           BandDynamicState& dynState,
-                                                          double detectorInputSample,
-                                                          double sampleRate) noexcept
+                                                          double detectorInputSample) noexcept
 {
     // Filtra o sinal detector pela região de frequência da banda
     const auto& c = dynState.detectorBpCoeffs;
@@ -431,22 +450,15 @@ double ProQ3AudioProcessor::processDynamicEnvelopeSample (const BandParameters& 
 
     const double absSig = std::abs (filtered);
 
-    // Constantes de tempo dependentes da frequência e do programa (Manual Pro-Q 3 p. 13:
-    // "attack, release and knee all depend on the processed audio, the frequency range of the EQ band and the current dynamic range")
-    const double freqScale = juce::jlimit (0.35, 2.5, std::sqrt (1000.0 / juce::jmax (20.0, bp.freqHz)));
-    const double attackSec  = 0.0035 * freqScale;
-    const double releaseSec = 0.0550 * freqScale;
-
-    const double attCoeff = std::exp (-1.0 / juce::jmax (1.0, attackSec * sampleRate));
-    const double relCoeff = std::exp (-1.0 / juce::jmax (1.0, releaseSec * sampleRate));
-
+    const auto attCoeff = dynState.attackCoeff;
+    const auto relCoeff = dynState.releaseCoeff;
     if (absSig > dynState.fastEnvLin)
         dynState.fastEnvLin = attCoeff * dynState.fastEnvLin + (1.0 - attCoeff) * absSig;
     else
         dynState.fastEnvLin = relCoeff * dynState.fastEnvLin + (1.0 - relCoeff) * absSig;
 
     // Atualiza referência adaptativa lenta para o modo Auto Threshold (~350 ms)
-    const double slowCoeff = std::exp (-1.0 / juce::jmax (1.0, 0.35 * sampleRate));
+    const double slowCoeff = dynState.autoReferenceCoeff;
     if (absSig > 1.0e-5)
         dynState.slowAutoRefLin = slowCoeff * dynState.slowAutoRefLin + (1.0 - slowCoeff) * absSig;
 
@@ -836,6 +848,38 @@ double ProQ3AudioProcessor::getChannelMagnitudeDbAtFrequency (double freqHz, int
     return totalDb;
 }
 
+void ProQ3AudioProcessor::loadFactoryPreset (FactoryPreset preset)
+{
+    const auto presetIndex = static_cast<int> (preset);
+    if (! juce::isPositiveAndBelow (presetIndex, static_cast<int> (FactoryPreset::count)))
+        return;
+
+    undoManager.beginNewTransaction ("Load Preset");
+    for (int i = 0; i < kMaxBands; ++i)
+        if (getBandParameters (i).used)
+            apvts.getParameter (getBandParamID (i, "used"))->setValueNotifyingHost (0.0f);
+
+    switch (preset)
+    {
+        case FactoryPreset::flat:
+            activateFirstFreeBand (1000.0f, 0.0f, 1.0f, kShapeBell);
+            break;
+        case FactoryPreset::deEsser:
+            activateFirstFreeBand (6000.0f, 0.0f, 3.0f, kShapeBell, -6.0f);
+            break;
+        case FactoryPreset::masteringTilt:
+            activateFirstFreeBand (1000.0f, 1.5f, 1.0f, kShapeFlatTilt);
+            break;
+        case FactoryPreset::empty:
+            setSelectedBandIndex (-1);
+            break;
+        case FactoryPreset::count:
+            break;
+    }
+
+    stateResetPending.store (true, std::memory_order_release);
+}
+
 int ProQ3AudioProcessor::activateFirstFreeBand (float freqHz, float gainDb, float qValue, int shape, float dynRangeDb)
 {
     for (int i = 0; i < kMaxBands; ++i)
@@ -851,7 +895,6 @@ int ProQ3AudioProcessor::activateFirstFreeBand (float freqHz, float gainDb, floa
                     p->setValueNotifyingHost (p->convertTo0to1 (plainValue));
             };
 
-            setParam (getBandParamID (i, "used"), 1.0f);
             setParam (getBandParamID (i, "enabled"), 1.0f);
             setParam (getBandParamID (i, "shape"), static_cast<float> (juce::jlimit (0, 8, shape)));
             setParam (getBandParamID (i, "freq"), juce::jlimit (10.0f, 30000.0f, freqHz));
@@ -862,6 +905,11 @@ int ProQ3AudioProcessor::activateFirstFreeBand (float freqHz, float gainDb, floa
             setParam (getBandParamID (i, "dyn_range"), juce::jlimit (-30.0f, 30.0f, dynRangeDb));
             setParam (getBandParamID (i, "dyn_enabled"), 1.0f);
             setParam (getBandParamID (i, "dyn_auto"), 1.0f);
+            setParam (getBandParamID (i, "gain_q"), 0.0f);
+            setParam (getBandParamID (i, "dyn_thresh"), -18.0f);
+            setParam (getBandParamID (i, "dyn_ext_sc"), 0.0f);
+            bandResetPending[static_cast<size_t> (i)].store (true, std::memory_order_release);
+            setParam (getBandParamID (i, "used"), 1.0f);
 
             setSelectedBandIndex (i);
             return i;
@@ -957,11 +1005,11 @@ void ProQ3AudioProcessor::processAudio (juce::AudioBuffer<Sample>& buffer)
         return;
 
     const double sr = currentSampleRate.load (std::memory_order_relaxed);
-    const double gainScale = static_cast<double> (apvts.getRawParameterValue ("global_gain_scale")->load (std::memory_order_relaxed)) * 0.01;
-    const bool globalBypass = apvts.getRawParameterValue ("global_bypass")->load (std::memory_order_relaxed) >= 0.5f;
-    const bool phaseInvert  = apvts.getRawParameterValue ("global_phase_invert")->load (std::memory_order_relaxed) >= 0.5f;
-    const bool autoGain     = apvts.getRawParameterValue ("global_auto_gain")->load (std::memory_order_relaxed) >= 0.5f;
-    const float outGainDb   = apvts.getRawParameterValue ("global_output_gain")->load (std::memory_order_relaxed);
+    const double gainScale = static_cast<double> (gainScaleValue->load (std::memory_order_relaxed)) * 0.01;
+    const bool globalBypass = bypassValue->load (std::memory_order_relaxed) >= 0.5f;
+    const bool phaseInvert  = phaseInvertValue->load (std::memory_order_relaxed) >= 0.5f;
+    const bool autoGain     = autoGainValue->load (std::memory_order_relaxed) >= 0.5f;
+    const float outGainDb   = outputGainValue->load (std::memory_order_relaxed);
 
     Sample* leftChannel  = mainBus.getWritePointer (0);
     Sample* rightChannel = (numMainChannels > 1) ? mainBus.getWritePointer (1) : nullptr;
@@ -1034,7 +1082,7 @@ void ProQ3AudioProcessor::processAudio (juce::AudioBuffer<Sample>& buffer)
         }
         else
         {
-            // Processamento das 24 bandas (com EQ Dinâmico e Sidechain interno/externo)
+            // Processamento das bandas (com EQ Dinâmico e Sidechain interno/externo)
             for (int b = 0; b < kMaxBands; ++b)
             {
                 const BandParameters bp = getBandParameters (b);
@@ -1047,8 +1095,6 @@ void ProQ3AudioProcessor::processAudio (juce::AudioBuffer<Sample>& buffer)
                     continue;
                 }
 
-                computeBandDetectorCoeffs (bp.freqHz, bp.q, sr, chain.dynState.detectorBpCoeffs);
-
                 const bool hasDynamicRange = doesShapeSupportDynamics (bp.shape) && std::abs (bp.dynRangeDb) > 1.0e-4;
                 double lastModDb = 0.0;
 
@@ -1056,6 +1102,8 @@ void ProQ3AudioProcessor::processAudio (juce::AudioBuffer<Sample>& buffer)
                 // roda o detector sample-a-sample sobre a fonte selecionada (Main Input ou External Sidechain)
                 if (hasDynamicRange || ! bp.dynAutoThresh)
                 {
+                    prepareBandDetector (bp, chain.dynState, sr);
+
                     // Manual Pro-Q 3 p. 14: External side chain só dispara quando em modo manual e dynExtSidechain == true
                     const bool useExtSc = (! bp.dynAutoThresh) && bp.dynExtSidechain && (scLeft != nullptr);
 
@@ -1084,7 +1132,7 @@ void ProQ3AudioProcessor::processAudio (juce::AudioBuffer<Sample>& buffer)
                                 detSample = 0.5 * (static_cast<double> (leftChannel[s]) - static_cast<double> (rightChannel[s]));
                         }
 
-                        lastModDb = processDynamicEnvelopeSample (bp, chain.dynState, detSample, sr);
+                        lastModDb = processDynamicEnvelopeSample (bp, chain.dynState, detSample);
 
                         // Atualiza coeficientes do filtro a cada 16 amostras para transições dinâmicas livres de zipper noise
                         if ((s & 15) == 0)
@@ -1409,7 +1457,13 @@ void ProQ3AudioProcessor::setStateInformation (const void* data, int sizeInBytes
         if (xmlState->hasTagName (apvts.state.getType()))
         {
             auto newTree = juce::ValueTree::fromXml (*xmlState);
-            selectedBandIndex.store (static_cast<int> (newTree.getProperty ("selectedBandIndex", 0)), std::memory_order_relaxed);
+            // A legacy session has no values for the added slots. Seed any
+            // absent values before APVTS can inherit them from the loaded instance.
+            for (const auto& parameterState : extendedBandDefaults)
+                if (! newTree.getChildWithProperty ("id", parameterState.getProperty ("id")).isValid())
+                    newTree.appendChild (parameterState.createCopy(), nullptr);
+
+            setSelectedBandIndex (static_cast<int> (newTree.getProperty ("selectedBandIndex", 0)));
             currentIsB = static_cast<bool> (newTree.getProperty ("currentIsB", false));
             apvts.replaceState (newTree);
             stateA = apvts.copyState();

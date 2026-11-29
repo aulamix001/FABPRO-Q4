@@ -10,7 +10,7 @@
 class ProQ3AudioProcessor final : public juce::AudioProcessor
 {
 public:
-    static constexpr int kMaxBands = 24;
+    static constexpr int kMaxBands = 32;
     static constexpr int kMaxCascadedSections = 8; // Até 96 dB/oct + Brickwall (8 biquads em cascata)
     static constexpr int kFftOrder = 12;           // 4096 pontos
     static constexpr int kFftSize  = 1 << kFftOrder;
@@ -85,6 +85,9 @@ public:
     {
         BiquadCoeffs detectorBpCoeffs;
         BiquadState  detectorBpState;
+        double attackCoeff = 0.0;
+        double releaseCoeff = 0.0;
+        double autoReferenceCoeff = 0.0;
         double fastEnvLin      = 0.0;   // Envelope rápido do sinal detector
         double slowAutoRefLin  = 0.01;  // Referência adaptativa lenta para o modo Auto Threshold
         double smoothedGainModDb = 0.0; // Ganho dinâmico atual (redução < 0 ou expansão > 0) em dB
@@ -139,7 +142,7 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    // Helpers de IDs do APVTS para as 24 bandas (preservando IDs originais)
+    // IDs estáveis dos slots APVTS
     static juce::String getBandParamID (int bandIndex, const juce::String& suffix);
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
@@ -148,7 +151,7 @@ public:
     static bool doesShapeSupportDynamics (int shape) noexcept;
     static bool doesShapeSupportQ (int shape, int slopeIndex) noexcept;
 
-    // Leitura de parâmetros de uma banda (0..23)
+    // Leitura de parâmetros de um slot
     BandParameters getBandParameters (int bandIndex) const noexcept;
 
     // Leituras em tempo real da dinâmica para o anel do GAIN, medidor de Threshold e curva do gráfico
@@ -182,6 +185,9 @@ public:
     double getChannelMagnitudeDbAtFrequency (double freqHz, int targetChannel, bool includeDynamicGain = false) const noexcept;
 
     // Ativa uma nova banda livre na frequência e ganho clicados
+    enum class FactoryPreset { flat, deEsser, masteringTilt, empty, count };
+    void loadFactoryPreset (FactoryPreset preset);
+
     int activateFirstFreeBand (float freqHz, float gainDb, float qValue = 1.0f, int shape = kShapeBell, float dynRangeDb = 0.0f);
     void deactivateBand (int bandIndex);
 
@@ -213,14 +219,6 @@ public:
                                             std::array<BiquadCoeffs, kMaxCascadedSections>& outCoeffs,
                                             int& outNumSections) noexcept;
 
-    static void computeBandDetectorCoeffs (double freqHz, double q, double sampleRate, BiquadCoeffs& outCoeffs) noexcept;
-
-    // Cálculo de um passo do detector dinâmico por amostra (com Auto e Manual Threshold + Soft Knee)
-    static double processDynamicEnvelopeSample (const BandParameters& bp,
-                                                BandDynamicState& dynState,
-                                                double detectorInputSample,
-                                                double sampleRate) noexcept;
-
     juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState apvts;
 
@@ -244,9 +242,18 @@ private:
     };
 
     std::array<BandParameterValues, kMaxBands> bandParameterValues;
+    const std::atomic<float>* const gainScaleValue = apvts.getRawParameterValue ("global_gain_scale");
+    const std::atomic<float>* const bypassValue = apvts.getRawParameterValue ("global_bypass");
+    const std::atomic<float>* const phaseInvertValue = apvts.getRawParameterValue ("global_phase_invert");
+    const std::atomic<float>* const autoGainValue = apvts.getRawParameterValue ("global_auto_gain");
+    const std::atomic<float>* const outputGainValue = apvts.getRawParameterValue ("global_output_gain");
 
     template <typename Sample>
     void processAudio (juce::AudioBuffer<Sample>& buffer);
+
+    static void prepareBandDetector (const BandParameters&, BandDynamicState&, double sampleRate) noexcept;
+    static double processDynamicEnvelopeSample (const BandParameters&, BandDynamicState&,
+                                                double detectorInputSample) noexcept;
 
     void resetBandDsp (size_t bandIndex) noexcept;
     void updateSoloFilter (double sampleRate) noexcept;
@@ -296,6 +303,7 @@ private:
     std::atomic<float> soloFrequencyHz { 1000.0f };
     std::atomic<float> soloBandwidthQ { 2.0f };
 
+    juce::ValueTree extendedBandDefaults { "ExtendedBandDefaults" };
     juce::ValueTree stateA;
     juce::ValueTree stateB;
     bool currentIsB = false;
