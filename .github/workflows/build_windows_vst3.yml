@@ -36,7 +36,15 @@ jobs:
         run: |
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_DIR=$env:GITHUB_WORKSPACE/JUCE" -DBUILD_TESTING=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build --config Release --parallel 3
+          cmake --build build --config Release --parallel 3 2>&1 | Tee-Object -FilePath windows-build.log
+          $buildExit = $LASTEXITCODE
+          if ($buildExit -ne 0) {
+            Select-String -Path windows-build.log -Pattern '(^|\s)(fatal )?error( [A-Z]+[0-9]+)?:|CMake Error' |
+              Select-Object -First 8 | ForEach-Object {
+                Write-Output ("::error title=Windows build::{0}" -f $_.Line.Trim().Replace('%', '%25'))
+              }
+            exit $buildExit
+          }
 
       - name: Normalize the VST3 manifest
         run: |
