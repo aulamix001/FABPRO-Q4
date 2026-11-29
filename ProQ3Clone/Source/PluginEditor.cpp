@@ -560,9 +560,119 @@ double ProQ3AudioProcessorEditor::parseFrequencyTextInput (const juce::String& t
 //==============================================================================
 namespace
 {
+    class AdvancedDynamicsPanel final : public juce::Component
+    {
+    public:
+        AdvancedDynamicsPanel (ProQ3AudioProcessor& owner, int band) : processor (owner)
+        {
+            auto& state = processor.apvts;
+            const auto id = [band] (const char* suffix) { return ProQ3AudioProcessor::getBandParamID (band, suffix); };
+            title.setText ("Advanced Dynamics  /  Band " + juce::String (band + 1), juce::dontSendNotification);
+            addAndMakeVisible (title);
+            addAndMakeVisible (closeButton);
+            closeButton.onClick = [this]
+            {
+                audition.setToggleState (false, juce::dontSendNotification);
+                processor.setDetectorAuditionBand (-1);
+                setVisible (false);
+            };
+            addAndMakeVisible (enabled);
+            addAndMakeVisible (independent);
+            addAndMakeVisible (rms);
+            addAndMakeVisible (audition);
+            audition.onClick = [this, band]
+            {
+                processor.setDetectorAuditionBand (audition.getToggleState() ? band : -1);
+            };
+            advancedAttachment = std::make_unique<ButtonAttachment> (state, id ("dynx_enabled"), enabled);
+            detectorAttachment = std::make_unique<ButtonAttachment> (state, id ("dynx_det_free"), independent);
+            rmsAttachment = std::make_unique<ButtonAttachment> (state, id ("dynx_rms"), rms);
+
+            constexpr std::array<std::array<const char*, 3>, 9> controls {{
+                {{ "Detector frequency", "dynx_det_freq", " Hz" }},
+                {{ "Detector Q", "dynx_det_q", "" }},
+                {{ "Above range", "dynx_above_range", " dB" }},
+                {{ "Above ratio", "dynx_above_ratio", "%" }},
+                {{ "Below range", "dynx_below_range", " dB" }},
+                {{ "Below ratio", "dynx_below_ratio", "%" }},
+                {{ "Attack", "dynx_attack", " ms" }},
+                {{ "Release", "dynx_release", " ms" }},
+                {{ "Knee", "dynx_knee", " dB" }}
+            }};
+            for (size_t i = 0; i < controls.size(); ++i)
+            {
+                labels[i].setText (controls[i][0], juce::dontSendNotification);
+                sliders[i].setSliderStyle (juce::Slider::LinearHorizontal);
+                sliders[i].setTextBoxStyle (juce::Slider::TextBoxRight, false, 86, 24);
+                sliders[i].setTextValueSuffix (controls[i][2]);
+                sliders[i].setTitle (controls[i][0]);
+                addAndMakeVisible (labels[i]);
+                addAndMakeVisible (sliders[i]);
+                attachments[i] = std::make_unique<SliderAttachment> (state, id (controls[i][1]), sliders[i]);
+            }
+            setSize (430, 391);
+        }
+
+        ~AdvancedDynamicsPanel() override
+        {
+            processor.setDetectorAuditionBand (-1);
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (juce::Colour (0xff202b35));
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), 10.0f);
+            g.setColour (juce::Colour (0xff6e8d9e));
+            g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 10.0f, 1.0f);
+        }
+
+        void resized() override
+        {
+            auto area = getLocalBounds().reduced (12);
+            auto header = area.removeFromTop (28);
+            closeButton.setBounds (header.removeFromRight (62));
+            title.setBounds (header);
+            auto switches = area.removeFromTop (28);
+            enabled.setBounds (switches.removeFromLeft (135));
+            independent.setBounds (switches.removeFromLeft (177));
+            rms.setBounds (switches);
+            for (size_t i = 0; i < sliders.size(); ++i)
+            {
+                auto row = area.removeFromTop (30);
+                labels[i].setBounds (row.removeFromLeft (140));
+                sliders[i].setBounds (row);
+            }
+            audition.setBounds (area.removeFromTop (28));
+        }
+
+    private:
+        using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
+        using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
+        ProQ3AudioProcessor& processor;
+        juce::Label title;
+        juce::TextButton closeButton { "Close" };
+        juce::ToggleButton enabled { "Enable advanced" };
+        juce::ToggleButton independent { "Independent detector" };
+        juce::ToggleButton rms { "RMS" };
+        juce::ToggleButton audition { "Monitor detector" };
+        std::array<juce::Label, 9> labels;
+        std::array<juce::Slider, 9> sliders;
+        std::array<std::unique_ptr<SliderAttachment>, 9> attachments;
+        std::unique_ptr<ButtonAttachment> advancedAttachment, detectorAttachment, rmsAttachment;
+    };
+
     constexpr std::array<const char*, static_cast<size_t> (ProQ3AudioProcessor::FactoryPreset::count)> factoryPresetNames {
         "Flat", "Dynamic De-Esser 6 kHz", "Mastering Tilt", "Clear All Bands"
     };
+}
+
+void ProQ3AudioProcessorEditor::showAdvancedDynamics (int bandIndex)
+{
+    advancedDynamicsPanel = std::make_unique<AdvancedDynamicsPanel> (audioProcessor, bandIndex);
+    auto& panel = *advancedDynamicsPanel;
+    addAndMakeVisible (panel);
+    panel.setCentrePosition (getLocalBounds().getCentre());
+    panel.toFront (true);
 }
 
 void ProQ3AudioProcessorEditor::selectFactoryPreset (int index)
@@ -688,6 +798,8 @@ ProQ3AudioProcessorEditor::ProQ3AudioProcessorEditor (ProQ3AudioProcessor& p)
             audioProcessor.undoManager.beginNewTransaction ("Clear Band Dynamics");
             if (auto* pd = audioProcessor.apvts.getParameter (ProQ3AudioProcessor::getBandParamID (attachedBandIndex, "dyn_range")))
                 pd->setValueNotifyingHost (pd->convertTo0to1 (0.0f));
+            if (auto* advanced = audioProcessor.apvts.getParameter (ProQ3AudioProcessor::getBandParamID (attachedBandIndex, "dynx_enabled")))
+                advanced->setValueNotifyingHost (0.0f);
             repaint();
         }
     };
@@ -1065,14 +1177,14 @@ void ProQ3AudioProcessorEditor::updateFloatingControlsVisibilityAndValues()
 
         // Quando a banda tem Dynamic Range != 0 (ou está em modo Manual Threshold), exibe os botões do topo do anel
         // (clearDynamics 'x', bypassDynamics power, Auto button); quando Auto está desligado, expande o slider de limiar manual e o botão Sidechain (SC)
-        const bool showDynTopControls = visible && (hasDynRange || ! bp.dynAutoThresh);
+        const bool showDynTopControls = visible && (bp.advanced || hasDynRange || ! bp.dynAutoThresh);
         clearDynamicsButton.setVisible (showDynTopControls);
         bypassDynamicsButton.setVisible (showDynTopControls);
         autoThresholdButton.setVisible (visible);
 
         const bool showManualThreshControls = visible && (! bp.dynAutoThresh);
         manualThresholdSlider.setVisible (showManualThreshControls);
-        externalSidechainButton.setVisible (showManualThreshControls);
+        externalSidechainButton.setVisible (visible && (bp.advanced || ! bp.dynAutoThresh));
     }
     else
     {
@@ -1232,13 +1344,14 @@ void ProQ3AudioProcessorEditor::mouseDown (const juce::MouseEvent& event)
             menu.addSectionHeader ("Band " + juce::String (hitBand + 1));
             menu.addItem (1, bp.enabled ? "Bypass Band" : "Enable Band", true, ! bp.enabled);
 
-            const bool isDyn = std::abs (bp.dynRangeDb) > 0.05;
+            const bool isDyn = bp.advanced || std::abs (bp.dynRangeDb) > 0.05;
             menu.addItem (2, isDyn ? "Clear Dynamics (Static EQ)" : "Make Dynamic (-6.0 dB)",
                           ProQ3AudioProcessor::doesShapeSupportDynamics (bp.shape), isDyn);
             menu.addItem (3, "Invert Gain (" + juce::String (-bp.gainDb, 2) + " dB)",
                           ProQ3AudioProcessor::doesShapeSupportGain (bp.shape));
             menu.addItem (4, "Reset Gain to 0.0 dB");
             menu.addItem (5, "Reset Q to 1.00");
+            menu.addItem (7, "Advanced Dynamics...", ProQ3AudioProcessor::doesShapeSupportDynamics (bp.shape));
             menu.addItem (6, "Quantize to Note (" + frequencyToMusicalNoteName (snapFrequencyToNearestSemitone (bp.freqHz)) + ")");
 
             juce::PopupMenu shapeMenu;
@@ -1266,9 +1379,15 @@ void ProQ3AudioProcessorEditor::mouseDown (const juce::MouseEvent& event)
             menu.addSeparator();
             menu.addItem (99, "Delete Band");
 
-            menu.showMenuAsync (juce::PopupMenu::Options(), [this, hitBand, bp, isDyn] (int result)
+            auto editor = juce::Component::SafePointer<ProQ3AudioProcessorEditor> (this);
+            menu.showMenuAsync (juce::PopupMenu::Options(), [editor, this, hitBand, bp, isDyn] (int result)
             {
-                if (result == 0) return;
+                if (editor == nullptr || result == 0) return;
+                if (result == 7)
+                {
+                    showAdvancedDynamics (hitBand);
+                    return;
+                }
                 audioProcessor.undoManager.beginNewTransaction ("Band Context Menu");
 
                 auto setP = [this, hitBand] (const juce::String& suffix, float val)
@@ -1281,6 +1400,7 @@ void ProQ3AudioProcessorEditor::mouseDown (const juce::MouseEvent& event)
                 else if (result == 2)
                 {
                     // Make Dynamic atualiza exatamente o mesmo parâmetro dyn_range que o anel externo do GAIN!
+                    setP ("dynx_enabled", 0.0f);
                     setP ("dyn_range", isDyn ? 0.0f : (bp.gainDb >= 0.0 ? -6.0f : 6.0f));
                     setP ("dyn_enabled", 1.0f);
                 }
@@ -1934,7 +2054,8 @@ void ProQ3AudioProcessorEditor::drawEqCurvesAndBandNodes (juce::Graphics& g, juc
 
         const bool isSelected = (b == selectedBand);
         const bool isHovered = (b == hoveredBandIndex);
-        const bool hasDyn = ProQ3AudioProcessor::doesShapeSupportDynamics (bp.shape) && std::abs (bp.dynRangeDb) > 0.05;
+        const bool hasDyn = ProQ3AudioProcessor::doesShapeSupportDynamics (bp.shape)
+                         && (bp.advanced || std::abs (bp.dynRangeDb) > 0.05);
         const bool showBand = isSelected || isHovered || std::abs (bp.gainDb) >= 0.02 || hasDyn
                               || ! ProQ3AudioProcessor::doesShapeSupportGain (bp.shape);
         if (! bp.enabled && ! showBand)
@@ -2336,6 +2457,10 @@ void ProQ3AudioProcessorEditor::drawBottomToolbar (juce::Graphics& g, juce::Rect
 //==============================================================================
 void ProQ3AudioProcessorEditor::resized()
 {
+    if (advancedDynamicsPanel != nullptr)
+        advancedDynamicsPanel->setCentrePosition (getLocalBounds().getCentre());
+
+
     auto area = getLocalBounds();
 
     topBarBounds    = area.removeFromTop (36);

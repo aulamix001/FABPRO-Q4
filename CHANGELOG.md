@@ -11,3 +11,5 @@
 - Capacidade ampliada para 32 bandas com novos parâmetros anexados após os parâmetros legados e migração de sessões de 24 bandas.
 - Constantes temporais do detector calculadas por banda e bloco. Cache dos parâmetros globais evita buscas por string no callback.
 - Presets de fábrica passam pelo processador, com setas de navegação funcionais e callback protegido contra fechamento do editor.
+
+- Dinâmica avançada opcional por banda com Above/Below, Peak/RMS, detector de frequência/Q independente, ataque, release, knee e monitoração do detector.

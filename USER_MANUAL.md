@@ -15,6 +15,17 @@ O centro do controle de ganho ajusta o ganho estático. O anel externo ajusta a 
 
 O modo Auto adapta a referência ao sinal recente. Para acionar o detector por outra pista, conecte a saída dessa pista ao barramento Sidechain na DAW, selecione o limiar manual e ative External Sidechain na banda. Os nomes e o modo de conectar o barramento dependem do host.
 
+### Dinâmica avançada
+
+Clique com o botão direito no ponto de uma banda compatível e abra **Advanced Dynamics**. Marque **Enable advanced** para ativar os controles do painel.
+
+- **Independent detector** libera a frequência e o Q de detecção. Os controles de frequência e Q da banda continuam governando o filtro aplicado ao áudio.
+- **Above** e **Below** ajustam a faixa assinada em dB e a proporção de modulação para cada lado do limiar. Em 100%, cada dB de distância ao limiar produz até 1 dB de mudança de ganho, limitado pela faixa. Proporção zero desativa a região.
+- **Attack**, **Release** e **Knee** ajustam a resposta temporal e a transição ao redor do limiar. **RMS** alterna a detecção entre o envelope de amplitude e o envelope de potência.
+- **Monitor detector** envia temporariamente a saída mono do detector aos canais principais. Desative o botão ou feche o painel para voltar a ouvir o EQ.
+
+O painel usa os controles Auto/Manual e SC já existentes na banda. No modo avançado, o sidechain externo também funciona com limiar automático. As sessões anteriores abrem no modo simples e preservam os controles originais.
+
 ## Presets iniciais
 
 | Preset | Ajuste carregado |

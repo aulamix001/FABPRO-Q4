@@ -7,7 +7,7 @@
 | Precisão do host | Corrigido | A entrada float e a entrada double usam a mesma função com o tipo de amostra negociado. As publicações de medidores e analisador continuam em float. |
 | Estado dos filtros | Corrigido | Exclusão de banda e substituição de sessão sinalizam uma reinicialização consumida no começo de um bloco. Coeficientes e histórias ficam sob controle do processador. O solo atualiza apenas seu filtro. |
 | Automação contínua | Corrigir | Frequência, ganho e Q são lidos por bloco. É necessário medir transientes em automação, introduzir suavização e verificar estabilidade perto de Nyquist. |
-| Dinâmica e sidechain | Otimizar e expandir | O detector existente usa passa-banda, limiar manual ou auto e ganho dinâmico limitado. O detector interno lê a cadeia em seu estágio atual. As constantes temporais passaram ao preparo da banda por bloco. A atualização dos filtros dinâmicos continua a cada 16 amostras do bloco. |
+| Dinâmica e sidechain | Otimizar e expandir | O modo simples preserva o detector passa-banda e a lei de modulação original. O modo avançado acrescenta frequência e Q de detecção independentes, Peak/RMS e duas regiões de modulação limitadas por faixa. O detector interno lê a cadeia em seu estágio atual. As constantes temporais passaram ao preparo da banda por bloco. A atualização dos filtros dinâmicos continua a cada 16 amostras do bloco. |
 | Analisador | Preservar e otimizar | Captura de amostras na thread de áudio e FFT na interface. A publicação do bloco usa acquire/release; cargas e consumo com a interface fechada ainda precisam de perfil. |
 | Estéreo | Preservar e testar | A cadeia tem Stereo, Left, Right, Mid e Side. Exercícios com mono, fase, isolamento entre canais e barramento auxiliar precisam cobrir as combinações relevantes. |
 | Presets e A/B | Expandir | O estado guarda parâmetros e seleção. Os quatro presets de banda são aplicados pelo processador. Os dois estados A/B são transitórios e a biblioteca de arquivos ainda está pendente. |
@@ -15,3 +15,11 @@
 | Latência e desempenho | Medir | O caminho atual reporta zero amostras. O consumo por instância, o pior caso com automação e dinâmica e a abertura repetida do editor precisam de medições dedicadas. |
 
 O nome Zero Latency descreve ausência de atraso fixo reportado ao host. A resposta de fase dos filtros IIR continua dependente da frequência. Compensação de latência e transição entre FIR e IIR serão verificadas antes de disponibilizar modos adicionais.
+
+## Dinâmica avançada
+
+Os parâmetros `dynx_*` são adicionados depois dos parâmetros existentes. A restauração preenche os campos novos que estiverem ausentes com padrões de fábrica. Assim, restaurar uma sessão antiga em uma instância já configurada volta ao modo simples.
+
+A lei avançada usa a distância assinada entre o envelope filtrado e o limiar. Cada região aplica sua proporção e limita o resultado à faixa, com knee quadrático opcional. O detector Peak acompanha a amplitude retificada e o RMS acompanha a potência. A monitoração usa um estado de filtro dedicado para ouvir a fonte filtrada e nunca é serializada no estado do plugin.
+
+O manual Kirchhoff‑EQ 1.7.1, capítulo 6, documenta as funções Above/Below e Detect/Relative. A implementação atual cobre as duas regiões e o caminho Detect; a mixagem com o envelope Relative ainda está pendente.

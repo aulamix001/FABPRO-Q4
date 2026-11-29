@@ -79,6 +79,19 @@ public:
         bool   dynAutoThresh = true;   // Auto Threshold vs Manual Threshold slider
         double dynThresholdDb = -18.0; // -60.0 a 0.0 dB (preservado mesmo quando dynAutoThresh == true)
         bool   dynExtSidechain = false;// false = Main Input, true = External Side Chain
+
+        bool advanced = false;
+        bool independentDetector = false;
+        bool rmsDetector = false;
+        double detectorHz = 1000.0;
+        double detectorQ = 1.0;
+        double aboveRange = -6.0;
+        double belowRange = 0.0;
+        double aboveRatio = 100.0;
+        double belowRatio = 100.0;
+        double attackMs = 10.0;
+        double releaseMs = 100.0;
+        double kneeDb = 6.0;
     };
 
     struct BandDynamicState
@@ -88,6 +101,7 @@ public:
         double attackCoeff = 0.0;
         double releaseCoeff = 0.0;
         double autoReferenceCoeff = 0.0;
+        bool tracksRms = false;
         double fastEnvLin      = 0.0;   // Envelope rápido do sinal detector
         double slowAutoRefLin  = 0.01;  // Referência adaptativa lenta para o modo Auto Threshold
         double smoothedGainModDb = 0.0; // Ganho dinâmico atual (redução < 0 ou expansão > 0) em dB
@@ -97,6 +111,7 @@ public:
         {
             detectorBpState.reset();
             fastEnvLin = 0.0;
+            tracksRms = false;
             slowAutoRefLin = 0.01;
             smoothedGainModDb = 0.0;
             detectorLevelDb = -100.0;
@@ -209,6 +224,8 @@ public:
     void setSelectedBandIndex (int idx) noexcept { selectedBandIndex.store (juce::jlimit (-1, kMaxBands - 1, idx), std::memory_order_relaxed); }
 
     void setSoloBandIndex (int idx, float soloFreqHz = 1000.0f, float soloQ = 2.0f) noexcept;
+    void setDetectorAuditionBand (int band) noexcept { detectorAuditionBand.store (band, std::memory_order_relaxed); }
+
     int getSoloBandIndex() const noexcept { return soloBandIndex.load (std::memory_order_relaxed); }
 
     // Cálculo estático dos coeficientes para qualquer um dos 9 tipos de filtro e inclinações
@@ -239,6 +256,18 @@ private:
         const std::atomic<float>* dynAutoThresh = nullptr;
         const std::atomic<float>* dynThresholdDb = nullptr;
         const std::atomic<float>* dynExtSidechain = nullptr;
+        const std::atomic<float>* advanced = nullptr;
+        const std::atomic<float>* independentDetector = nullptr;
+        const std::atomic<float>* rmsDetector = nullptr;
+        const std::atomic<float>* detectorHz = nullptr;
+        const std::atomic<float>* detectorQ = nullptr;
+        const std::atomic<float>* aboveRange = nullptr;
+        const std::atomic<float>* belowRange = nullptr;
+        const std::atomic<float>* aboveRatio = nullptr;
+        const std::atomic<float>* belowRatio = nullptr;
+        const std::atomic<float>* attackMs = nullptr;
+        const std::atomic<float>* releaseMs = nullptr;
+        const std::atomic<float>* kneeDb = nullptr;
     };
 
     std::array<BandParameterValues, kMaxBands> bandParameterValues;
@@ -292,6 +321,10 @@ private:
     std::array<std::atomic<float>, kMaxBands> currentDynamicGainDb {};
     std::array<std::atomic<float>, kMaxBands> currentDetectorLevelDb {};
 
+    BandDynamicState auditionDetector;
+    int lastAuditionBand = -1;
+    std::atomic<int> detectorAuditionBand { -1 };
+
     BiquadCoeffs soloBandPassCoeffs;
     BiquadState  soloBandPassState;
 
@@ -303,7 +336,7 @@ private:
     std::atomic<float> soloFrequencyHz { 1000.0f };
     std::atomic<float> soloBandwidthQ { 2.0f };
 
-    juce::ValueTree extendedBandDefaults { "ExtendedBandDefaults" };
+    juce::ValueTree newParameterDefaults { "ExtendedBandDefaults" };
     juce::ValueTree stateA;
     juce::ValueTree stateB;
     bool currentIsB = false;

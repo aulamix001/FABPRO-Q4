@@ -6,7 +6,7 @@ A coluna FABPRO-Q4 descreve o código exercitado nesta rodada. A referência Kir
 | --- | --- | --- |
 | Precisão | Entradas VST3 float e double, estados de filtro double. | O Kirchhoff-EQ documenta uma opção de precisão superior; seu benefício não foi medido nesta comparação. |
 | Filtros e fase | Até 32 bandas, nove opções de forma e cascatas IIR de latência zero. A resposta real de cada inclinação ainda será medida. | O manual do Kirchhoff-EQ documenta Minimum, Analogue, Linear e Mixed Phase. O pedido também cita modos de fase e resolução do Pro-Q 4. |
-| Dinâmica | Detector passa-banda, faixa assinada, referência manual ou automática e sidechain externo em modo manual. | O Kirchhoff-EQ documenta controle distinto acima/abaixo do limiar e detecção com frequência independente. |
+| Dinâmica | Detector passa-banda, limiar manual ou automático e sidechain externo. O modo avançado acrescenta duas regiões Above/Below, frequência e Q de detecção independentes, Peak/RMS e monitoração. | O Kirchhoff-EQ também documenta o caminho Relative independente, mistura Detect/Relative, detecção transitória e roteamento por canal. Esses controles ainda estão pendentes. |
 | Controle espectral | FFT para visualização de entrada, saída e sidechain. | Processamento espectral como o pedido descreve para o Pro-Q 4, suavização temporal e Delta permanecem pendentes. |
 | Fluxo | Visualização de curvas, edição contextual, A/B na instância e quatro presets de banda. | Comparação de instâncias e assistência corretiva permanecem no plano. |
 

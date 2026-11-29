@@ -132,6 +132,8 @@ private:
     static double snapFrequencyToNearestSemitone (double freqHz) noexcept;
 
     void attachFloatingControlsToBand (int bandIndex);
+    void showAdvancedDynamics (int bandIndex);
+    std::unique_ptr<juce::Component> advancedDynamicsPanel;
     void selectFactoryPreset (int index);
     void stepFactoryPreset (int step);
     void updateFloatingControlsVisibilityAndValues();

@@ -14,3 +14,9 @@ Validação da revisão com 32 bandas na instância Codex Linux x86_64, GCC 14.2
 | Workflow Windows | YAML carregado e estrutura conferida. Execução de MSVC, dos validadores no Windows, do pacote em Windows 10/11 e do Studio One 8 permanece pendente. |
 
 Os resultados Linux ainda não cobrem a matriz profissional completa de fase, resposta ao impulso, aliasing, automação contínua, editor da DAW nem análise com sinais musicais.
+
+## Dinâmica avançada
+
+- VST3 e Standalone recompilados em Release no Linux. CTest manteve as duas suítes aprovadas, incluindo restauração de estado legado e a matriz de 140 combinações.
+- No processador real, um sidechain a 6 kHz ativou corte de −5 dB na banda em 1 kHz, enquanto o tom de sidechain fora da região provocou +4 dB no ramo Below. Também passaram os casos de proporção zero, RMS, bypass dinâmico e retorno do monitor ao sinal principal.
+- O Steinberg Validator passou 47/47 e o pluginval nível 10 com testes gráficos terminou em SUCCESS. No Standalone em Xvfb, a navegação abriu o painel pelo menu da banda, localizou os controles e acionou o monitor e o botão Close.

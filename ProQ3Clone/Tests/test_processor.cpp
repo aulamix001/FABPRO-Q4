@@ -182,6 +182,81 @@ void verifyExternalSidechain()
     processor->releaseResources();
 }
 
+void verifyAdvancedDynamics()
+{
+    using Processor = ProQ3AudioProcessor;
+    auto processor = std::make_unique<Processor>();
+    processor->setProcessingPrecision (juce::AudioProcessor::doublePrecision);
+    const auto setBand = [&] (const char* suffix, float value)
+    {
+        setParameter (*processor, Processor::getBandParamID (0, suffix), value);
+    };
+    setBand ("used", 1.0f);
+    setBand ("enabled", 1.0f);
+    setBand ("freq", 1000.0f);
+    setBand ("gain", 0.0f);
+    setBand ("dyn_range", 0.0f);
+    setBand ("dyn_auto", 0.0f);
+    setBand ("dyn_thresh", -24.0f);
+    setBand ("dyn_ext_sc", 1.0f);
+    setBand ("dynx_enabled", 1.0f);
+    setBand ("dynx_det_free", 1.0f);
+    setBand ("dynx_det_freq", 6000.0f);
+    setBand ("dynx_det_q", 18.0f);
+    setBand ("dynx_above_range", -5.0f);
+    setBand ("dynx_below_range", 4.0f);
+
+    constexpr double sampleRate = 48000.0;
+    constexpr int blockSize = 96;
+    juce::AudioBuffer<double> buffer (4, blockSize);
+    juce::MidiBuffer midi;
+    const auto measure = [&] (double sidechainHz)
+    {
+        processor->prepareToPlay (sampleRate, blockSize);
+        double inputPower = 0.0;
+        double outputPower = 0.0;
+        for (int block = 0; block < 500; ++block)
+        {
+            for (int sample = 0; sample < blockSize; ++sample)
+            {
+                const double phase = juce::MathConstants<double>::twoPi * (block * blockSize + sample) / sampleRate;
+                const double main = 0.1 * std::sin (1000.0 * phase);
+                const double sidechain = 0.75 * std::sin (sidechainHz * phase);
+                buffer.setSample (0, sample, main);
+                buffer.setSample (1, sample, main);
+                buffer.setSample (2, sample, sidechain);
+                buffer.setSample (3, sample, sidechain);
+                if (block >= 450)
+                    inputPower += main * main;
+            }
+            processor->processBlock (buffer, midi);
+            if (block >= 450)
+                for (int sample = 0; sample < blockSize; ++sample)
+                {
+                    const double output = buffer.getSample (0, sample);
+                    outputPower += output * output;
+                }
+        }
+        return 10.0 * std::log10 (outputPower / inputPower);
+    };
+    require (std::abs (measure (6000.0) + 5.0) < 0.1, "Independent detector did not trigger the above cut");
+    require (std::abs (measure (1000.0) - 4.0) < 0.1, "Off-detector signal did not use the below region");
+    setBand ("dynx_rms", 1.0f);
+    require (std::abs (measure (6000.0) + 5.0) < 0.1, "RMS detector did not trigger the above cut");
+    setBand ("dynx_above_ratio", 0.0f);
+    require (std::abs (measure (6000.0)) < 0.1, "Zero above ratio did not suppress modulation");
+    setBand ("dyn_enabled", 0.0f);
+    require (std::abs (measure (1000.0)) < 0.1, "Dynamic bypass applied the advanced below region");
+    processor->setDetectorAuditionBand (0);
+    const double inBandAudition = measure (6000.0);
+    require (std::abs (inBandAudition - 20.0 * std::log10 (7.5)) < 0.1,
+             "Detector audition did not route the selected sidechain");
+    require (inBandAudition - measure (1000.0) > 30.0, "Detector audition was not frequency selective");
+    processor->setDetectorAuditionBand (-1);
+    require (std::abs (measure (1000.0)) < 0.1, "Disabling audition did not restore the main signal");
+    processor->releaseResources();
+}
+
 void verifyExtendedSlotsAndLegacyState()
 {
     auto processor = std::make_unique<ProQ3AudioProcessor>();
@@ -198,7 +273,7 @@ void verifyExtendedSlotsAndLegacyState()
     for (int i = legacyState.getNumChildren(); --i >= 0;)
     {
         const auto id = legacyState.getChild (i).getProperty ("id").toString();
-        if (id.startsWith ("band") && id.substring (4, 6).getIntValue() >= 25)
+        if (id.contains ("_dynx_") || (id.startsWith ("band") && id.substring (4, 6).getIntValue() >= 25))
             legacyState.removeChild (i, nullptr);
     }
     juce::MemoryBlock legacyBinary;
@@ -211,10 +286,12 @@ void verifyExtendedSlotsAndLegacyState()
     require (processor->activateFirstFreeBand (1000.0f, 0.0f, 1.0f,
                                                ProQ3AudioProcessor::kShapeBell) == -1,
              "Allocator accepted a band past the last slot");
+    setParameter (*processor, "band01_dynx_enabled", 1.0f);
     juce::MemoryBlock extendedBinary;
     processor->getStateInformation (extendedBinary);
 
     processor->setStateInformation (legacyBinary.getData(), static_cast<int> (legacyBinary.getSize()));
+    require (! processor->getBandParameters (0).advanced, "Legacy state inherited advanced mode");
     require (std::abs (processor->getBandParameters (23).gainDb - 2.5) < 0.001,
              "Legacy band gain was not restored");
     for (int band = 24; band < 32; ++band)
@@ -222,6 +299,7 @@ void verifyExtendedSlotsAndLegacyState()
                  "Legacy state inherited an active extended band");
 
     processor->setStateInformation (extendedBinary.getData(), static_cast<int> (extendedBinary.getSize()));
+    require (processor->getBandParameters (0).advanced, "State lost advanced mode");
     require (processor->getBandParameters (31).used, "Extended state lost slot 32");
     require (std::abs (processor->getBandParameters (31).gainDb - 1.0) < 0.001,
              "Extended state lost slot 32 gain");
@@ -339,6 +417,7 @@ int main (int argc, char** argv)
         verifyFactoryPresets();
         verifyDoublePathAndStateReset();
         verifyExternalSidechain();
+        verifyAdvancedDynamics();
         for (const double sampleRate : { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 })
         {
             for (const int blockSize : { 32, 64, 128, 256, 512, 1024, 2048 })

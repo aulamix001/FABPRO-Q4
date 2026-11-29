@@ -5,3 +5,9 @@
 - A automação da revisão ainda lê parâmetros por bloco, e o Validator observou pontos de amostra não consumidos. O próximo trabalho de DSP é a suavização de frequência, ganho e Q. O wrapper VST3 do JUCE 8.0.4 entrega ao processador o último valor da fila de cada parâmetro do bloco. Consumir todos os pontos requer uma integração que preserve seus offsets além dessa interface. A faixa de frequência nominal dos parâmetros legados continua de 10 Hz a 30 kHz para preservar os domínios armazenados.
 - No Windows, o workflow de Release x64 e dos validadores está no código. Falta executar em um runner Windows e validar a compatibilidade em Windows 10/11, com prioridade para Studio One 8.
 - Modelagem adicional, dinâmica avançada, modos de fase, processamento espectral, comunicação entre instâncias, assistente e redesign Essential/Expert permanecem pendentes. A pesquisa para algoritmos novos está registrada em RESEARCH.md.
+
+## Integração de recursos do Kirchhoff‑EQ
+
+A primeira etapa de dinâmica avançada implementa Above/Below, detector com frequência e Q separados, Peak/RMS, ataque, release, knee e monitoração. O modo simples continua sendo o padrão para sessões antigas.
+
+Permanecem pendentes o envelope Relative com fonte e canal próprios, o modo de detecção de transientes, lookahead, as famílias originais de curvas analógicas, os modos FIR e misto, oversampling com benefício medido e as opções de análise e fluxo de trabalho documentadas nos capítulos 3, 4 e 7 do manual.
