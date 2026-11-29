@@ -1,9 +1,10 @@
 # Histórico de alterações
 
-## 1.1.0
+## 1.1.1
 
 - A base de código do NX Audio volta a fornecer Track Overview com edição entre instâncias, mascaramento, EQ Match, Split EQ, dinâmica espectral IIR, Spectrum Grab, Freeze, All Pass, MIDI Learn e 38 presets de fábrica.
 - Integração da dinâmica avançada do FABPRO-Q4, com controle de largura estéreo, 32 bandas, processamento VST3 em 32 e 64 bits e preset Flat adicional.
+- Corrigidos IDs duplicados de Character e Split EQ que impediam a validação VST3 e afetavam a recuperação dos parâmetros.
 - Natural Phase e Linear Phase aparecem como inativos porque o processador opera em IIR de latência zero.
 
 ## Histórico da base FABPRO-Q4

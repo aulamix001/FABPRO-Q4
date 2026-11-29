@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
+#include <unordered_set>
 
 namespace
 {
@@ -555,6 +556,15 @@ void verifyExtendedSlotsAndLegacyState()
 {
     auto processor = std::make_unique<ProQ3AudioProcessor>();
     const auto& parameters = processor->getParameters();
+    std::unordered_set<juce::uint32> vst3Ids;
+    for (auto* parameter : parameters)
+    {
+        const auto* ranged = dynamic_cast<const juce::RangedAudioParameter*> (parameter);
+        require (ranged != nullptr, "Unmanaged plug-in parameter");
+        // Matches the JUCE VST3 wrapper's default Studio One-compatible parameter IDs.
+        const auto vst3Id = static_cast<juce::uint32> (ranged->getParameterID().hashCode()) & 0x7fffffffu;
+        require (vst3Ids.insert (vst3Id).second, "Duplicate VST3 parameter ID");
+    }
     const auto* firstGlobal = dynamic_cast<juce::RangedAudioParameter*> (parameters[24 * 14]);
     require (firstGlobal != nullptr && firstGlobal->getParameterID() == "global_output_gain",
              "Original global parameters were reordered");

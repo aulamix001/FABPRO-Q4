@@ -3,6 +3,7 @@
 #include "FactoryPresets.h"
 #include <cmath>
 #include <cstring>
+#include <type_traits>
 
 namespace
 {
@@ -460,9 +461,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout ProQ3AudioProcessor::createP
                 juce::ParameterID { getBandParamID (band, "all_pass"), 1 }, name + " All Pass", false));
         }
 
-        params.push_back (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID { "output_character", 1 }, "Character",
-            juce::StringArray { "Clean", "Subtle", "Warm" }, 0));
+        // Keep the shared parameters in their original positions, once per instance.
+        if (first == 0)
+            params.push_back (std::make_unique<juce::AudioParameterChoice> (
+                juce::ParameterID { "output_character", 1 }, "Character",
+                juce::StringArray { "Clean", "Subtle", "Warm" }, 0));
 
         for (int band = first; band < last; ++band)
         {
@@ -473,8 +476,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout ProQ3AudioProcessor::createP
             params.push_back (std::make_unique<juce::AudioParameterBool> (
                 juce::ParameterID { getBandParamID (band, "spectral_tilt"), 1 }, name + " Spectral Tilt", true));
         }
-        params.push_back (std::make_unique<juce::AudioParameterBool> (
-            juce::ParameterID { "split_eq", 1 }, "Transient / Tonal EQ", false));
+        if (first == 0)
+            params.push_back (std::make_unique<juce::AudioParameterBool> (
+                juce::ParameterID { "split_eq", 1 }, "Transient / Tonal EQ", false));
+
         for (int band = first; band < last; ++band)
             params.push_back (std::make_unique<juce::AudioParameterChoice> (
                 juce::ParameterID { getBandParamID (band, "signal_target"), 1 },
