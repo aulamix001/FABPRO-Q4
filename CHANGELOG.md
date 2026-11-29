@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## 1.1.3
+
+- A biblioteca de fábrica possui o armazenamento das bandas de cada preset. O teste de presets distingue falhas de frequência, intensidade, limiar e sidechain.
+
 ## 1.1.2
 
 - Corrigida a compilação do teste de Split EQ no MSVC.

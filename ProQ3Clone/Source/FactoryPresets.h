@@ -32,7 +32,7 @@ namespace FactoryPresets
     struct Preset
     {
         const char* name;
-        std::initializer_list<Processor::BandParameters> bands;
+        std::vector<Processor::BandParameters> bands;
         const char* category = nullptr;
         int displayRange = -1;
         int phase = 0;
@@ -47,7 +47,7 @@ namespace FactoryPresets
     constexpr int zeroLatency = 0, naturalPhase = 1, linearPhase = 2;
 
     // The user supplied curve screenshots. Band widths, slopes and dynamic spans are estimates.
-    inline constexpr Preset entries[] {
+    inline const Preset entries[] {
         { "Default Setting", {}, nullptr, range12 },
         { "Dynamic De-Esser 6 kHz", { band (bell, 6000, 0, 3, -6) } },
         { "Flat Tilt Mastering", { band (Processor::kShapeFlatTilt, 1000, 1.5) } },

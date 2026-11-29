@@ -639,9 +639,13 @@ void verifyFactoryPresets()
     };
     load ("Dynamic De-Esser 6 kHz");
     auto band = processor->getBandParameters (0);
-    require (band.used && std::abs (band.freqHz - 6000.0) < 0.05 && band.dynAutoThresh
-             && ! band.dynExtSidechain && std::abs (band.dynRangeDb + 6.0) < 0.001,
-             "De-esser preset did not set its processing parameters");
+    require (band.used, "De-esser preset did not activate its band");
+    if (std::abs (band.freqHz - 6000.0) >= 0.05 || std::abs (band.dynRangeDb + 6.0) >= 0.001)
+        std::cerr << "De-esser loaded " << band.freqHz << " Hz at " << band.dynRangeDb << " dB\n";
+    require (std::abs (band.freqHz - 6000.0) < 0.05, "De-esser preset loaded the wrong frequency");
+    require (std::abs (band.dynRangeDb + 6.0) < 0.001, "De-esser preset loaded the wrong dynamic range");
+    require (band.dynAutoThresh, "De-esser preset did not enable auto threshold");
+    require (! band.dynExtSidechain, "De-esser preset did not reset external sidechain");
     require (! processor->getBandParameters (31).used, "Preset did not clear slot 32");
     require (std::abs (*processor->apvts.getRawParameterValue ("global_output_gain") + 2.0f) < 0.001f,
              "Band preset overwrote the output trim");
