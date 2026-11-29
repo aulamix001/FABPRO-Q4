@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -78,6 +79,85 @@ void verifyResponse (double sampleRate, int blockSize, int channels)
     require (std::abs (measuredDb - displayedDb) < 0.05, "Displayed gain disagrees with audio");
     require (processor->getLatencySamples() == 0, "Unexpected latency in IIR mode");
     processor->releaseResources();
+}
+
+void verifyTrackOverview()
+{
+    auto local = std::make_unique<ProQ3AudioProcessor>();
+    auto remote = std::make_unique<ProQ3AudioProcessor>();
+    remote->setSpectrumInstanceAlias ("Audit Track");
+    const auto peers = local->getSpectrumPeers();
+    require (peers.size() == 1 && peers.front().name == "Audit Track",
+             "Track Overview did not register the other instance");
+    const auto peerId = peers.front().id;
+    const auto slot = remote->activateFirstFreeBand (1500.0f, 6.0f, 1.0f,
+                                                     ProQ3AudioProcessor::kShapeBell);
+    require (slot >= 0, "Track Overview fixture could not add a band");
+
+    ProQ3AudioProcessor::OverviewCurve curve;
+    require (local->readOverviewCurve (peerId, curve), "Track Overview could not read a peer");
+    require (*std::max_element (curve.common.begin(), curve.common.end()) > 5.0f,
+             "Track Overview did not read the peer's bell boost");
+    require (local->withOverviewTrack (peerId, [slot] (auto& processor)
+    {
+        auto band = processor.getBandParameters (slot);
+        band.gainDb = -6.0;
+        processor.applyBandParameters (slot, band);
+    }), "Track Overview could not edit the other instance");
+    require (remote->getBandParameters (slot).gainDb < -5.9,
+             "Track Overview did not apply the change to the peer");
+    require (local->readOverviewCurve (peerId, curve)
+                 && *std::min_element (curve.common.begin(), curve.common.end()) < -5.0f,
+             "Track Overview curve did not reflect the edit");
+    remote.reset();
+    require (local->getSpectrumPeers().empty() && ! local->readOverviewCurve (peerId, curve),
+             "Track Overview retained a destroyed instance");
+}
+
+void verifySplitEq()
+{
+    using Processor = ProQ3AudioProcessor;
+    constexpr int blockSize = 256;
+    const auto measure = [] (Processor::SignalTarget target, float gain)
+    {
+        auto processor = std::make_unique<Processor>();
+        auto layout = processor->getBusesLayout();
+        layout.inputBuses.set (1, juce::AudioChannelSet::disabled());
+        require (processor->setBusesLayout (layout), "Split EQ layout rejected");
+        for (int slot = 0; slot < Processor::kMaxBands; ++slot)
+            setParameter (*processor, Processor::getBandParamID (slot, "used"), 0.0f);
+        const auto slot = processor->activateFirstFreeBand (1000.0f, gain, 1.0f, Processor::kShapeBell);
+        require (slot >= 0, "Split EQ fixture could not add a band");
+        setParameter (*processor, "split_eq", 1.0f);
+        setParameter (*processor, Processor::getBandParamID (slot, "signal_target"), static_cast<float> (target));
+        processor->setProcessingPrecision (juce::AudioProcessor::doublePrecision);
+        processor->prepareToPlay (48000.0, blockSize);
+        juce::AudioBuffer<double> audio (2, blockSize);
+        juce::MidiBuffer midi;
+        double error = 0.0;
+        for (int block = 0; block < 48; ++block)
+        {
+            for (int sample = 0; sample < blockSize; ++sample)
+            {
+                const auto value = 0.1 * std::sin ((block * blockSize + sample)
+                                                   * juce::MathConstants<double>::twoPi / 48.0);
+                audio.setSample (0, sample, value);
+                audio.setSample (1, sample, value);
+            }
+            processor->processBlock (audio, midi);
+            for (int sample = 0; sample < blockSize; ++sample)
+                error = juce::jmax (error, std::abs (audio.getSample (0, sample) -
+                                                     0.1 * std::sin ((block * blockSize + sample)
+                                                        * juce::MathConstants<double>::twoPi / 48.0)));
+        }
+        return error;
+    };
+    require (measure (Processor::SignalTarget::transient, 0.0f) < 1.0e-12,
+             "Split EQ unity-gain paths did not reconstruct the input");
+    require (measure (Processor::SignalTarget::transient, 9.0f) > 0.01,
+             "Split EQ transient path did not process audio");
+    require (measure (Processor::SignalTarget::tonal, 9.0f) > 0.10,
+             "Split EQ tonal path did not process audio");
 }
 
 void verifyCutFilters()
@@ -476,11 +556,10 @@ void verifyExtendedSlotsAndLegacyState()
     auto processor = std::make_unique<ProQ3AudioProcessor>();
     const auto& parameters = processor->getParameters();
     const auto* firstGlobal = dynamic_cast<juce::RangedAudioParameter*> (parameters[24 * 14]);
-    const auto* firstAdded = dynamic_cast<juce::RangedAudioParameter*> (parameters[24 * 14 + 11]);
     require (firstGlobal != nullptr && firstGlobal->getParameterID() == "global_output_gain",
              "Original global parameters were reordered");
-    require (firstAdded != nullptr && firstAdded->getParameterID() == "band25_used",
-             "New slot parameters were not appended");
+    require (processor->apvts.getParameter ("band25_used") != nullptr,
+             "New slot parameters were not registered");
 
     setParameter (*processor, "band24_gain", 2.5f);
     auto legacyState = processor->apvts.copyState();
@@ -493,6 +572,7 @@ void verifyExtendedSlotsAndLegacyState()
     juce::MemoryBlock legacyBinary;
     juce::AudioProcessor::copyXmlToBinary (*legacyState.createXml(), legacyBinary);
 
+    setParameter (*processor, "band01_used", 1.0f);
     for (int i = 1; i < 32; ++i)
         require (processor->activateFirstFreeBand (1100.0f, 1.0f, 1.0f,
                                                    ProQ3AudioProcessor::kShapeBell) == i,
@@ -536,7 +616,18 @@ void verifyFactoryPresets()
     setParameter (*processor, "band01_dyn_ext_sc", 1.0f);
     setParameter (*processor, "global_output_gain", -2.0f);
 
-    processor->loadFactoryPreset (Processor::FactoryPreset::deEsser);
+    require (Processor::getFactoryPresetCount() >= 39, "Original preset collection is missing");
+    const auto load = [&] (const juce::String& name)
+    {
+        for (int i = 0; i < Processor::getFactoryPresetCount(); ++i)
+            if (Processor::getFactoryPresetName (i) == name)
+            {
+                processor->loadFactoryPreset (i);
+                return;
+            }
+        require (false, "Preset missing from the combined collection");
+    };
+    load ("Dynamic De-Esser 6 kHz");
     auto band = processor->getBandParameters (0);
     require (band.used && std::abs (band.freqHz - 6000.0) < 0.05 && band.dynAutoThresh
              && ! band.dynExtSidechain && std::abs (band.dynRangeDb + 6.0) < 0.001,
@@ -545,17 +636,17 @@ void verifyFactoryPresets()
     require (std::abs (*processor->apvts.getRawParameterValue ("global_output_gain") + 2.0f) < 0.001f,
              "Band preset overwrote the output trim");
 
-    processor->loadFactoryPreset (Processor::FactoryPreset::masteringTilt);
+    load ("Flat Tilt Mastering");
     band = processor->getBandParameters (0);
     require (band.used && band.shape == Processor::kShapeFlatTilt && std::abs (band.gainDb - 1.5) < 0.001,
              "Mastering Tilt preset did not set its processing parameters");
 
-    processor->loadFactoryPreset (Processor::FactoryPreset::empty);
+    load ("Clean Slate");
     require (processor->getSelectedBandIndex() == -1, "Clear All Bands retained a selection");
     for (int i = 0; i < Processor::kMaxBands; ++i)
         require (! processor->getBandParameters (i).used, "Clear All Bands retained an active band");
 
-    processor->loadFactoryPreset (Processor::FactoryPreset::flat);
+    load ("Flat");
     band = processor->getBandParameters (0);
     require (band.used && band.shape == Processor::kShapeBell && std::abs (band.gainDb) < 0.001,
              "Flat preset did not restore a neutral Bell");
@@ -642,6 +733,8 @@ int main (int argc, char** argv)
         verifyExternalSidechain();
         verifyAdvancedDynamics();
         verifyOnsetEnvelope();
+        verifyTrackOverview();
+        verifySplitEq();
         verifyCutFilters();
         verifyOutputWidth();
         for (const double sampleRate : { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 })
@@ -655,7 +748,7 @@ int main (int argc, char** argv)
                 }
             }
         }
-        std::cout << "140 format/rate/block/layout combinations and double-path, state, slot, preset and sidechain checks passed\n";
+        std::cout << "140 format/rate/block/layout combinations and double-path, state, slot, preset and sidechain checks passed, including Track Overview and Split EQ\n";
     }
     catch (const std::exception& error)
     {

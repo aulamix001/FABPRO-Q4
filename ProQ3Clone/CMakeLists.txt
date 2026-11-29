@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(ProQ3Clone VERSION 1.0.1 LANGUAGES C CXX)
+project(ProQ3Clone VERSION 1.1.0 LANGUAGES C CXX)
 
 # The Windows download must load without a separate Visual C++ redistributable.
 if(MSVC AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
@@ -27,7 +27,7 @@ endif()
 juce_add_plugin(ProQ3Clone
     COMPANY_NAME "SC Audio"
     IS_SYNTH FALSE
-    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
@@ -44,6 +44,9 @@ target_sources(ProQ3Clone
         Source/PluginProcessor.cpp
         Source/PluginEditor.h
         Source/PluginEditor.cpp
+        Source/FactoryPresets.h
+        Source/SpectrumAnalyzerPanel.cpp
+        Source/SpectrumMatchPanel.cpp
 )
 
 target_compile_definitions(ProQ3Clone

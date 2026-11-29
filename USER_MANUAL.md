@@ -1,6 +1,6 @@
 # FABPRO-Q4
 
-Esta documentação cobre a versão em desenvolvimento com 32 bandas. O alvo de distribuição é o VST3 para Windows x64. Consulte BUILD_INSTRUCTIONS.md para gerar o pacote e TEST_REPORT.md para saber em quais plataformas a versão foi validada.
+Esta documentação cobre o FABPRO-Q4 1.1 com 32 bandas, baseado no editor e nos recursos do NX Audio. O alvo de distribuição é o VST3 para Windows x64. Consulte BUILD_INSTRUCTIONS.md para gerar o pacote e TEST_REPORT.md para saber em quais plataformas a versão foi validada.
 
 ## Editar uma banda
 
@@ -28,18 +28,25 @@ Clique com o botão direito no ponto de uma banda compatível e abra **Advanced 
 
 O painel usa os controles Auto/Manual e SC já existentes na banda. No modo avançado, o sidechain externo também funciona com limiar automático. As sessões anteriores abrem no modo simples e preservam os controles originais.
 
+## Pistas, espectro e separação
+
+- Clique no nome da pista no centro da barra inferior para abrir o **Track Overview**. Ele mostra as curvas das instâncias abertas pelo mesmo processo da DAW. Selecione uma pista para acessar as bandas daquela instância.
+- **EQ Match** compara o espectro da entrada ao de uma referência e cria uma curva a partir dessa diferença. O analisador também oferece Spectrum Grab, Freeze e indicação de sobreposição com outra instância.
+- **Split EQ** separa a contribuição estimada de transientes e de material sustentado. Em **EQ Signal**, escolha se a banda atua em ambos, somente em **Transient** ou somente em **Tonal**.
+- **Make Spectral** usa detectores e filtros IIR em cinco regiões ao redor da banda. Selecione **Advanced Dynamics** para usar a dinâmica bidirecional de banda inteira. Os dois modos são alternativas por banda e podem coexistir em bandas diferentes.
+
 ## Presets iniciais
 
 | Preset | Ajuste carregado |
 | --- | --- |
 | Flat | Uma banda Bell neutra a 1 kHz. |
 | Dynamic De-Esser 6 kHz | Bell a 6 kHz, Q 3, ganho estático neutro, faixa dinâmica de −6 dB e limiar automático. Ponto de partida que pode ser ajustado ao material. |
-| Mastering Tilt | Uma banda Flat Tilt de +1,5 dB. |
-| Clear All Bands | Desativa todas as bandas. |
+| Flat Tilt Mastering | Uma banda Flat Tilt de +1,5 dB. |
+| Clean Slate | Desativa todas as bandas. |
 
-Use o menu Presets ou as setas laterais. Um preset substitui as bandas e preserva controles globais como ganho de saída. A/B alterna entre dois conjuntos de ajustes da instância. A sessão da DAW guarda os parâmetros ativos.
+Use o menu Presets ou as setas laterais. A biblioteca inclui 39 presets de fábrica. Presets com configurações globais gravadas também podem ajustar o ganho de saída e a exibição. A/B alterna entre dois conjuntos de ajustes da instância. A sessão da DAW guarda os parâmetros ativos.
 
-O processamento usa filtros IIR com latência fixa reportada de zero amostras. O analisador existente mostra o espectro nos pontos de captura configurados. Modos FIR, processamento espectral, perfis do assistente e exportação de biblioteca de presets ainda estão pendentes.
+O processamento usa filtros IIR com latência fixa reportada de zero amostras. O analisador existente mostra o espectro nos pontos de captura configurados. Apenas Zero Latency altera o processamento de fase nesta versão. Os IDs das escolhas de fase permanecem no estado para sessões antigas.
 
 ## Cortes, espectro e largura de saída
 
@@ -47,6 +54,6 @@ O processamento usa filtros IIR com latência fixa reportada de zero amostras. O
 
 Use **Pre**, **Post** e **SC** para mostrar os espectros antes do EQ, depois do EQ ou do barramento auxiliar. Você pode mostrar somente o SC, inclusive com limiar automático na dinâmica avançada.
 
-O controle em porcentagem ao lado do ganho de saída ajusta a largura estéreo. **0%** isola Mid, **100%** mantém a imagem de entrada e **200%** isola Side. O controle atua na saída estéreo.
+O controle **Width** no painel de saída ajusta a largura estéreo. **0%** isola Mid, **100%** mantém a imagem de entrada e **200%** isola Side. O controle atua na saída estéreo.
 
 No painel **Advanced Dynamics**, use **Onset** para dar mais peso aos ataques. **0%** mantém o envelope completo. Valores maiores reduzem a influência da sustentação. Para ouvir o efeito como corte de transientes, comece com **Below Range** em 0 dB. A escolha de fonte continua nos controles de sidechain e detecção.

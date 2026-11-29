@@ -5,15 +5,18 @@
 #include <array>
 #include <atomic>
 #include <complex>
+#include <optional>
 #include <vector>
 
 class ProQ3AudioProcessor final : public juce::AudioProcessor
 {
 public:
     static constexpr int kMaxBands = 32;
-    static constexpr int kMaxCascadedSections = 10; // Brickwall uses a twentieth-order cascade
-    static constexpr int kFftOrder = 12;           // 4096 pontos
-    static constexpr int kFftSize  = 1 << kFftOrder;
+    static constexpr int kMaxCascadedSections = 10; // 20th-order Brickwall
+    static constexpr int kFftOrder = 12;
+    static constexpr int kFftSize = 1 << kFftOrder;
+    static constexpr int kFftBins = kFftSize / 2 + 1;
+    static constexpr float kMeterFloorDb = -100.0f;
 
     // 9 Tipos de Filtro conforme manual oficial do FabFilter Pro-Q 3 (p. 11: Band controls -> shape)
     enum FilterShape : int
@@ -26,7 +29,8 @@ public:
         kShapeNotch     = 5, // 6. Notch
         kShapeBandPass  = 6, // 7. Band Pass
         kShapeTiltShelf = 7, // 8. Tilt Shelf
-        kShapeFlatTilt  = 8  // 9. Flat Tilt
+        kShapeFlatTilt  = 8, // 9. Flat Tilt
+        kShapeAllPass   = 9
     };
 
     // 10 Inclinações conforme manual oficial (6 a 96 dB/oct + Brickwall para Low/High Cut)
@@ -61,6 +65,8 @@ public:
         }
     };
 
+    enum class SignalTarget { both, transient, tonal };
+
     struct BandParameters
     {
         bool used       = false;
@@ -79,7 +85,6 @@ public:
         bool   dynAutoThresh = true;   // Auto Threshold vs Manual Threshold slider
         double dynThresholdDb = -18.0; // -60.0 a 0.0 dB (preservado mesmo quando dynAutoThresh == true)
         bool   dynExtSidechain = false;// false = Main Input, true = External Side Chain
-
         bool advanced = false;
         bool independentDetector = false;
         bool rmsDetector = false;
@@ -100,6 +105,10 @@ public:
         double relativeFrequency = 1000.0;
         double relativeQ = 1.0;
         double onsetMix = 0.0;
+        bool   spectral = false;
+        double spectralDensity = 0.5;
+        bool   spectralTilt = true;
+        SignalTarget signalTarget = SignalTarget::both;
     };
 
     struct BandDynamicState
@@ -138,10 +147,21 @@ public:
             onsetWasActive = false;
             onsetFastLevel = 0.0;
             onsetSlowLevel = 0.0;
+
             slowAutoRefLin = 0.01;
             smoothedGainModDb = 0.0;
             detectorLevelDb = -100.0;
         }
+    };
+
+    static constexpr size_t spectralRegionCount = 5;
+    struct SpectralRegionState
+    {
+        BandDynamicState detector;
+        BiquadCoeffs filter;
+        BiquadState filterState;
+        double detectedPeak = 0.0;
+        double gainDb = 0.0;
     };
 
     struct BandDspChain
@@ -150,6 +170,10 @@ public:
         std::array<BiquadCoeffs, kMaxCascadedSections> coeffs;
         std::array<BiquadState, kMaxCascadedSections> states;
         BandDynamicState dynState;
+        std::array<SpectralRegionState, spectralRegionCount> spectralRegions {};
+        int spectralSamples = 0;
+        bool spectralWasActive = false;
+        bool wasProcessing = false;
     };
 
     ProQ3AudioProcessor();
@@ -163,6 +187,8 @@ public:
     bool supportsDoublePrecisionProcessing() const override { return true; }
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     void processBlock (juce::AudioBuffer<double>&, juce::MidiBuffer&) override;
+    static juce::StringArray getDetectorChannels();
+    void setDetectorAuditionBand (int band) noexcept { detectorAuditionBand.store (band, std::memory_order_relaxed); }
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override;
@@ -183,37 +209,32 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    // IDs estáveis dos slots APVTS
+    // Helpers de IDs do APVTS para as 24 bandas (preservando IDs originais)
     static juce::String getBandParamID (int bandIndex, const juce::String& suffix);
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
-    static juce::StringArray getDetectorChannels();
 
     // Regras de formato do manual Pro-Q 3
     static bool doesShapeSupportGain (int shape) noexcept;
     static bool doesShapeSupportDynamics (int shape) noexcept;
     static bool doesShapeSupportQ (int shape, int slopeIndex) noexcept;
 
-    // Leitura de parâmetros de um slot
+    // Leitura de parâmetros de uma banda (0..23)
     BandParameters getBandParameters (int bandIndex) const noexcept;
 
-    // Leituras em tempo real da dinâmica para o anel do GAIN, medidor de Threshold e curva do gráfico
-    float getBandDynamicGainDb (int bandIndex) const noexcept
+    struct BandDynamicsReading
     {
-        if (bandIndex < 0 || bandIndex >= kMaxBands) return 0.0f;
-        return currentDynamicGainDb[static_cast<size_t> (bandIndex)].load (std::memory_order_relaxed);
-    }
+        float gainDb = 0.0f;
+        float detectorDb = -100.0f;
+    };
 
-    float getBandDetectorLevelDb (int bandIndex) const noexcept
-    {
-        if (bandIndex < 0 || bandIndex >= kMaxBands) return -100.0f;
-        return currentDetectorLevelDb[static_cast<size_t> (bandIndex)].load (std::memory_order_relaxed);
-    }
+    BandDynamicsReading getBandDynamicsReading (int bandIndex, bool tonalReading = false) const noexcept;
+    float getBandDynamicGainDb (int bandIndex) const noexcept { return getBandDynamicsReading (bandIndex).gainDb; }
+    float getBandDetectorLevelDb (int bandIndex) const noexcept { return getBandDynamicsReading (bandIndex).detectorDb; }
 
     struct BandResponse
     {
-        std::array<BiquadCoeffs, kMaxCascadedSections> coefficients;
+        std::array<BiquadCoeffs, kMaxCascadedSections> coefficients {};
         int sections = 0;
-        bool repeatedSections = true;
         double sampleRate = 44100.0;
 
         double magnitudeDbAtFrequency (double freqHz) const noexcept;
@@ -221,39 +242,104 @@ public:
 
     BandResponse makeBandResponse (BandParameters parameters, double dynamicGainDb = 0.0) const noexcept;
 
+    struct SpectralResponse
+    {
+        std::array<BandResponse, spectralRegionCount> regions {};
+        double magnitudeDbAtFrequency (double hz) const noexcept;
+    };
+    SpectralResponse makeSpectralResponse (const BandParameters&, int band, bool fullRange, bool tonalReading = false) const noexcept;
+
     // Cálculo analítico exato da magnitude em dB da função de transferência H(e^(jw))
     // includeDynamicGain = false -> retorna a curva estática; true -> inclui o ganho dinâmico instantâneo aplicado pelo DSP
     double getBandMagnitudeDbAtFrequency (int bandIndex, double freqHz, bool includeDynamicGain = false) const noexcept;
     double getTotalMagnitudeDbAtFrequency (double freqHz, bool includeDynamicGain = false) const noexcept;
     double getChannelMagnitudeDbAtFrequency (double freqHz, int targetChannel, bool includeDynamicGain = false) const noexcept;
 
-    // Ativa uma nova banda livre na frequência e ganho clicados
-    enum class FactoryPreset { flat, deEsser, masteringTilt, empty, count };
-    void loadFactoryPreset (FactoryPreset preset);
+    static int getFactoryPresetCount() noexcept;
+    static juce::String getFactoryPresetName (int index);
+    static juce::String getFactoryPresetCategory (int index);
+    int getFactoryPresetIndex() const;
+    void loadFactoryPreset (int index);
 
-    int activateFirstFreeBand (float freqHz, float gainDb, float qValue = 1.0f, int shape = kShapeBell, float dynRangeDb = 0.0f);
+    // Ativa uma nova banda livre na frequência e ganho clicados
+    int activateFirstFreeBand (float freqHz, float gainDb, float qValue = 1.0f, int shape = kShapeBell, float dynRangeDb = 0.0f, bool newUndoTransaction = true);
     void deactivateBand (int bandIndex);
+    int activateFirstFreeBand (const BandParameters&, bool newUndoTransaction = true);
+    void applyBandParameters (int bandIndex, const BandParameters&);
 
     // Suporte A/B Switch e Copy
     void toggleABState();
     void copyActiveToInactiveState();
+
+    enum class MidiOutputTarget { outputLevel, gainScale };
+    void armMidiLearn (MidiOutputTarget target) noexcept;
+    void clearMidiLearn() noexcept;
+    bool isMidiLearnArmed() const noexcept;
+    bool hasMidiOutputMapping() const noexcept;
     bool isStateBActive() const noexcept { return currentIsB; }
 
     // Analisador de espectro Pre/Post/Sidechain e Spectrum Grab
+    static float spectrumTiltDb (double frequency) noexcept;
     bool pullNextPreFftBlock (std::vector<float>& destMagnitudesDb);
     bool pullNextPostFftBlock (std::vector<float>& destMagnitudesDb);
     bool pullNextSidechainFftBlock (std::vector<float>& destMagnitudesDb);
+    bool pullNextSplitSpectrum (size_t component, std::vector<float>& destMagnitudesDb);
+    bool isSplitEqEnabled() const noexcept { return splitEqParameter->load (std::memory_order_relaxed) >= 0.5f; }
+    float getSplitPeakDb (size_t component) const noexcept
+    {
+        return splitPeakDb[component].load (std::memory_order_relaxed);
+    }
+
+    struct SpectrumPeer
+    {
+        int id;
+        juce::String name;
+        juce::Colour colour;
+    };
+    juce::Colour getSpectrumTrackColour() const;
+    juce::String getSpectrumInstanceName() const;
+    bool hasSpectrumTrackName() const;
+    void setSpectrumInstanceAlias (juce::String);
+    std::vector<SpectrumPeer> getSpectrumPeers() const;
+    bool readPostSpectrum (juce::uint64& generation, std::vector<float>& magnitudes);
+    bool readPeerSpectrum (int peerId, std::vector<float>& magnitudes, double& rate);
+    struct OverviewCurve
+    {
+        struct Marker
+        {
+            float frequency;
+            float gain;
+            int placement;
+            SignalTarget signalTarget;
+            int slot;
+            bool enabled;
+        };
+        std::array<float, 80> common {}, left {}, right {};
+        std::array<std::array<float, 80>, 2> split {};
+        bool hasSplit = false;
+        std::array<Marker, kMaxBands> markers {};
+        size_t markerCount = 0;
+        bool hasLeft = false;
+        bool hasRight = false;
+    };
+    bool readOverviewCurve (int peerId, OverviewCurve&) const;
+    bool withOverviewTrack (int peerId, const std::function<void (ProQ3AudioProcessor&)>&);
+    void updateTrackProperties (const TrackProperties&) override;
 
     float getOutputPeakDbL() const noexcept { return outputPeakDbL.load (std::memory_order_relaxed); }
     float getOutputPeakDbR() const noexcept { return outputPeakDbR.load (std::memory_order_relaxed); }
+    float getOutputHeldPeakDb (size_t channel) const noexcept
+    {
+        return outputHeldPeakDb[channel].load (std::memory_order_relaxed);
+    }
+
     double getCurrentSampleRate() const noexcept { return currentSampleRate.load (std::memory_order_relaxed); }
 
     int getSelectedBandIndex() const noexcept { return selectedBandIndex.load (std::memory_order_relaxed); }
     void setSelectedBandIndex (int idx) noexcept { selectedBandIndex.store (juce::jlimit (-1, kMaxBands - 1, idx), std::memory_order_relaxed); }
 
-    void setSoloBandIndex (int idx, float soloFreqHz = 1000.0f, float soloQ = 2.0f) noexcept;
-    void setDetectorAuditionBand (int band) noexcept { detectorAuditionBand.store (band, std::memory_order_relaxed); }
-
+    void setSoloBandIndex (int idx, float levelDb = -6.0f) noexcept;
+    BandResponse makeSoloBandResponse (BandParameters parameters) const noexcept;
     int getSoloBandIndex() const noexcept { return soloBandIndex.load (std::memory_order_relaxed); }
 
     // Cálculo estático dos coeficientes para qualquer um dos 9 tipos de filtro e inclinações
@@ -264,10 +350,51 @@ public:
                                             std::array<BiquadCoeffs, kMaxCascadedSections>& outCoeffs,
                                             int& outNumSections) noexcept;
 
+    static void computeBandDetectorCoeffs (double freqHz, double q, double sampleRate, BiquadCoeffs& outCoeffs) noexcept;
+
+    // Cálculo de um passo do detector dinâmico por amostra (com Auto e Manual Threshold + Soft Knee)
+    static double processDynamicEnvelopeSample (const BandParameters& bp,
+                                                BandDynamicState& dynState,
+                                                double detectorInputSample,
+                                                double sampleRate,
+                                                std::optional<double> detectorRightSample = std::nullopt) noexcept;
+
     juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState apvts;
 
 private:
+    void processMidiLearn (const juce::MidiBuffer& midiMessages);
+    template <typename Sample> void processAudio (juce::AudioBuffer<Sample>&, juce::MidiBuffer&);
+    template <typename Sample> void processAudioRange (juce::AudioBuffer<Sample>&, int startSample, int numSamples);
+    static void prepareBandDetector (const BandParameters&, BandDynamicState&, double sampleRate) noexcept;
+    static double processAdvancedEnvelopeSample (const BandParameters&, BandDynamicState&,
+                                                double detectorInputSample, double relativeInputSample) noexcept;
+    void applyAdvancedBandSettings (int slot, const BandParameters&);
+    juce::ValueTree newParameterDefaults { "ExtendedBandDefaults" };
+    const std::atomic<float>* const outputWidthValue = apvts.getRawParameterValue ("global_output_width");
+    juce::SmoothedValue<double> outputWidth { 1.0 };
+    BandDynamicState auditionDetector;
+    int lastAuditionBand = -1;
+    std::atomic<int> detectorAuditionBand { -1 };
+    using BandSnapshot = std::array<BandParameters, kMaxBands>;
+    template <typename Sample>
+    void processEqBands (const BandSnapshot&, Sample* left, Sample* right, const Sample* scLeft, const Sample* scRight,
+                         int numSamples, double sr, double gainScale, SignalTarget target);
+    template <typename Sample>
+    void processSplitEq (const BandSnapshot&, Sample* left, Sample* right, const Sample* scLeft, const Sample* scRight,
+                         int numSamples, double sr, double gainScale, size_t fftSize, bool auditionComponent, bool newSoloBand);
+    void resetEqProcessing() noexcept;
+    void resetBandProcessing (size_t band) noexcept;
+    template <typename Sample>
+    void applyCharacter (Sample* left, Sample* right, int count, double rate, int mode) noexcept;
+    template <typename Sample>
+    void renderSolo (const Sample* left, const Sample* right, int numSamples,
+                     const BandParameters&, const BandResponse&, bool newBand) noexcept;
+
+    std::atomic<int> armedMidiTarget { -1 };
+    std::array<std::atomic<int>, 2> learnedControllers { { -1, -1 } };
+    std::array<juce::RangedAudioParameter*, 2> midiOutputParameters {};
+
     struct BandParameterValues
     {
         const std::atomic<float>* used = nullptr;
@@ -284,6 +411,11 @@ private:
         const std::atomic<float>* dynAutoThresh = nullptr;
         const std::atomic<float>* dynThresholdDb = nullptr;
         const std::atomic<float>* dynExtSidechain = nullptr;
+        const std::atomic<float>* spectral = nullptr;
+        const std::atomic<float>* allPass = nullptr;
+        const std::atomic<float>* spectralDensity = nullptr;
+        const std::atomic<float>* spectralTilt = nullptr;
+        const std::atomic<float>* signalTarget = nullptr;
         const std::atomic<float>* advanced = nullptr;
         const std::atomic<float>* independentDetector = nullptr;
         const std::atomic<float>* rmsDetector = nullptr;
@@ -304,77 +436,163 @@ private:
         const std::atomic<float>* relativeFrequency = nullptr;
         const std::atomic<float>* relativeQ = nullptr;
         const std::atomic<float>* onsetMix = nullptr;
+
     };
 
     std::array<BandParameterValues, kMaxBands> bandParameterValues;
-    const std::atomic<float>* const gainScaleValue = apvts.getRawParameterValue ("global_gain_scale");
-    const std::atomic<float>* const bypassValue = apvts.getRawParameterValue ("global_bypass");
-    const std::atomic<float>* const phaseInvertValue = apvts.getRawParameterValue ("global_phase_invert");
-    const std::atomic<float>* const autoGainValue = apvts.getRawParameterValue ("global_auto_gain");
-    const std::atomic<float>* const outputGainValue = apvts.getRawParameterValue ("global_output_gain");
-    const std::atomic<float>* const outputWidthValue = apvts.getRawParameterValue ("global_output_width");
-    juce::SmoothedValue<double> outputWidth { 1.0 };
 
+    OverviewCurve getOverviewCurve() const;
+    void publishBandDynamics (size_t band, BandDynamicsReading reading, bool tonalReading = false) noexcept;
     template <typename Sample>
-    void processAudio (juce::AudioBuffer<Sample>& buffer);
+    BandDynamicsReading processSpectralBand (size_t band, BandDspChain&, bool tonalReading,
+                                             const BandParameters&, Sample* left, Sample* right,
+                                             const Sample* scLeft, const Sample* scRight, int count);
+    static double updateDynamicEnvelope (const BandParameters&, BandDynamicState&, double level, double controlRate) noexcept;
+    static std::array<BandParameters, spectralRegionCount> getSpectralRegions (const BandParameters&, double rate) noexcept;
 
-    static void prepareBandDetector (const BandParameters&, BandDynamicState&, double sampleRate) noexcept;
-    static double processDynamicEnvelopeSample (const BandParameters&, BandDynamicState&,
-                                                double detectorInputSample, double relativeInputSample) noexcept;
-
-    void resetBandDsp (size_t bandIndex) noexcept;
-    void updateSoloFilter (double sampleRate) noexcept;
-
-    struct SingleChannelFftFifo
+    struct SpectrumCapture
     {
-        std::array<float, kFftSize> fifo {};
-        std::array<float, kFftSize * 2> fftWorkspace {};
-        int fifoIndex = 0;
-        std::atomic<bool> nextBlockReady { false };
+        using Channel = std::array<float, 8192>;
+        using StereoBuffer = std::array<Channel, 2>;
+        std::unique_ptr<StereoBuffer> history = std::make_unique<StereoBuffer>();
+        std::unique_ptr<StereoBuffer> frame = std::make_unique<StereoBuffer>();
+        size_t writeIndex = 0;
+        size_t activeSize = kFftSize;
+        size_t samplesUntilFrame = kFftSize;
+        size_t publishedPlan = 2;
 
-        void pushSample (float s) noexcept
+        void setResolution (size_t fftSize) noexcept
         {
-            fifo[static_cast<size_t> (fifoIndex++)] = s;
-            if (fifoIndex >= kFftSize)
+            if (activeSize != fftSize)
             {
-                if (! nextBlockReady.load (std::memory_order_acquire))
-                {
-                    std::copy (fifo.begin(), fifo.end(), fftWorkspace.begin());
-                    nextBlockReady.store (true, std::memory_order_release);
-                }
-                fifoIndex = 0;
+                activeSize = fftSize;
+                resetHistory();
             }
+        }
+        enum class FrameState { empty, writing, ready, reading };
+        std::atomic<FrameState> frameState { FrameState::empty };
+
+        // The audio thread owns the history. The published frame is read by the editor.
+        void push (float left, float right) noexcept
+        {
+            (*history)[0][writeIndex] = left;
+            (*history)[1][writeIndex] = right;
+            writeIndex = (writeIndex + 1) & (activeSize - 1);
+            if (--samplesUntilFrame != 0)
+                return;
+
+            samplesUntilFrame = activeSize / 4;
+            auto previous = frameState.load (std::memory_order_relaxed);
+            if (previous == FrameState::reading
+                || ! frameState.compare_exchange_strong (previous, FrameState::writing, std::memory_order_acquire))
+                return;
+            for (size_t channel = 0; channel < history->size(); ++channel)
+            {
+                const auto& samples = (*history)[channel];
+                auto dest = std::copy (samples.begin() + static_cast<std::ptrdiff_t> (writeIndex),
+                                       samples.begin() + static_cast<std::ptrdiff_t> (activeSize), (*frame)[channel].begin());
+                std::copy_n (samples.begin(), writeIndex, dest);
+            }
+            publishedPlan = activeSize == 1024 ? 0 : activeSize == 2048 ? 1 : activeSize == 4096 ? 2 : 3;
+            frameState.store (FrameState::ready, std::memory_order_release);
+        }
+
+        void resetHistory() noexcept
+        {
+            writeIndex = 0;
+            samplesUntilFrame = activeSize;
+            auto published = FrameState::ready;
+            frameState.compare_exchange_strong (published, FrameState::empty, std::memory_order_relaxed);
         }
     };
 
-    SingleChannelFftFifo preFftFifo;
-    SingleChannelFftFifo postFftFifo;
-    SingleChannelFftFifo sidechainFftFifo;
-    juce::dsp::FFT forwardFft { kFftOrder };
-    juce::dsp::WindowingFunction<float> hannWindow { static_cast<size_t> (kFftSize), juce::dsp::WindowingFunction<float>::hann };
+    bool pullSpectrum (SpectrumCapture&, std::vector<float>&);
+    void updateOutputMeter (float leftPeak, float rightPeak, int samples, double sampleRate) noexcept;
 
-    std::array<BandDspChain, kMaxBands> dspBands;
-    std::array<std::atomic<bool>, kMaxBands> bandResetPending {};
+    SpectrumCapture preFftFifo;
+    SpectrumCapture postFftFifo;
+    SpectrumCapture sidechainFftFifo;
+    std::array<SpectrumCapture, 2> splitFftFifos;
+    struct OverviewTarget
+    {
+        juce::CriticalSection mutex;
+        ProQ3AudioProcessor* processor = nullptr;
+    };
+    const std::shared_ptr<OverviewTarget> overviewTarget = std::make_shared<OverviewTarget>();
+    int spectrumPeerId = 0;
+    struct SharedInstanceManager
+    {
+        juce::CriticalSection mutex;
+        std::vector<ProQ3AudioProcessor*> instances;
+        int nextId = 1;
+    };
+    juce::SharedResourcePointer<SharedInstanceManager> sharedInstances;
+    juce::String spectrumTrackName;
+    juce::Colour spectrumTrackColour { 0xffc81e51 };
+    juce::String spectrumInstanceAlias;
+    juce::String getSpectrumInstanceNameUnlocked() const;
+    std::vector<float> cachedPostSpectrum;
+    double lastPostSpectrumMs = 0.0;
+    juce::uint64 postSpectrumGeneration = 0;
+    void refreshPostSpectrum();
+    struct SpectrumTransform
+    {
+        SpectrumTransform (int order)
+            : size (size_t { 1 } << order), fft (order),
+              window (size, juce::dsp::WindowingFunction<float>::hann) {}
+
+        size_t size;
+        juce::dsp::FFT fft;
+        juce::dsp::WindowingFunction<float> window;
+    };
+    std::array<SpectrumTransform, 4> spectrumTransforms {{ { 10 }, { 11 }, { 12 }, { 13 } }};
+    std::array<float, 8192 * 2> fftWorkspace {};
+
+    using BandChains = std::array<BandDspChain, kMaxBands>;
+    BandChains dspBands;
+    std::unique_ptr<BandChains> tonalDspBands = std::make_unique<BandChains>();
+    struct TransientRegion
+    {
+        double fast = 0.0;
+        double slow = 0.0;
+        double weight = 0.0;
+    };
+    std::array<std::array<double, 3>, 2> splitLowPass {};
+    std::array<TransientRegion, 4> splitEnvelopes {};
+    std::array<std::atomic<float>, 2> splitPeakDb { { kMeterFloorDb, kMeterFloorDb } };
+    const std::atomic<float>* splitEqParameter = nullptr;
+    bool splitWasProcessing = false;
     std::atomic<bool> stateResetPending { false };
-    std::array<std::atomic<float>, kMaxBands> currentDynamicGainDb {};
-    std::array<std::atomic<float>, kMaxBands> currentDetectorLevelDb {};
+    std::array<std::atomic<bool>, kMaxBands> bandResetPending {};
+    std::array<std::atomic<juce::uint64>, kMaxBands> bandDynamicsReadings {};
+    std::array<std::atomic<juce::uint64>, kMaxBands> tonalBandDynamicsReadings {};
+    std::array<std::array<std::atomic<float>, spectralRegionCount>, kMaxBands> spectralGains {};
+    std::array<std::array<std::atomic<float>, spectralRegionCount>, kMaxBands> tonalSpectralGains {};
 
-    BandDynamicState auditionDetector;
-    int lastAuditionBand = -1;
-    std::atomic<int> detectorAuditionBand { -1 };
-
-    BiquadCoeffs soloBandPassCoeffs;
-    BiquadState  soloBandPassState;
+    static constexpr int soloBufferSamples = 8192;
+    using StereoWorkBuffer = std::array<std::array<float, soloBufferSamples>, 2>;
+    using DoubleStereoWorkBuffer = std::array<std::array<double, soloBufferSamples>, 2>;
+    DoubleStereoWorkBuffer soloAudio {};
+    std::unique_ptr<DoubleStereoWorkBuffer> transientAudioDouble = std::make_unique<DoubleStereoWorkBuffer>();
+    std::unique_ptr<StereoWorkBuffer> transientAudio = std::make_unique<StereoWorkBuffer>();
+    std::array<BiquadState, kMaxCascadedSections> soloStates {};
+    juce::SmoothedValue<float> characterAmount;
+    std::array<double, 2> characterDc {}, characterTone {};
+    juce::SmoothedValue<float> soloBlend;
+    juce::SmoothedValue<float> soloGain;
+    BandResponse soloResponse;
+    BandParameters soloParameters;
+    int renderedSoloBand = -1;
 
     std::atomic<double> currentSampleRate { 44100.0 };
-    std::atomic<float> outputPeakDbL { -100.0f };
-    std::atomic<float> outputPeakDbR { -100.0f };
-    std::atomic<int> selectedBandIndex { 0 };
+    std::atomic<float> outputPeakDbL { kMeterFloorDb };
+    std::atomic<float> outputPeakDbR { kMeterFloorDb };
+    std::array<std::atomic<float>, 2> outputHeldPeakDb { { kMeterFloorDb, kMeterFloorDb } };
+    std::array<int, 2> meterHoldSamples {};
+    std::atomic<int> selectedBandIndex { -1 };
     std::atomic<int> soloBandIndex { -1 };
-    std::atomic<float> soloFrequencyHz { 1000.0f };
-    std::atomic<float> soloBandwidthQ { 2.0f };
+    std::atomic<float> soloLevelDb { -6.0f };
 
-    juce::ValueTree newParameterDefaults { "ExtendedBandDefaults" };
     juce::ValueTree stateA;
     juce::ValueTree stateB;
     bool currentIsB = false;
