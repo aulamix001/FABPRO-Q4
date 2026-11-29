@@ -57,7 +57,15 @@ jobs:
           python -m json.tool $manifest > $null
 
       - name: Run acceptance and processor tests
-        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+        run: |
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error 2>&1 |
+            Tee-Object -FilePath windows-ctest.log
+          $testExit = $LASTEXITCODE
+          if ($testExit -ne 0) {
+            $details = (Get-Content windows-ctest.log | Select-Object -Last 32) -join "%0A"
+            Write-Output ("::error title=Windows CTest (exit {0})::{1}" -f $testExit, $details)
+            exit $testExit
+          }
 
       - name: Validate the VST3 with pluginval
         run: |
