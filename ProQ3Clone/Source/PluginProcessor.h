@@ -11,7 +11,7 @@ class ProQ3AudioProcessor final : public juce::AudioProcessor
 {
 public:
     static constexpr int kMaxBands = 32;
-    static constexpr int kMaxCascadedSections = 8; // Até 96 dB/oct + Brickwall (8 biquads em cascata)
+    static constexpr int kMaxCascadedSections = 10; // Brickwall uses a twentieth-order cascade
     static constexpr int kFftOrder = 12;           // 4096 pontos
     static constexpr int kFftSize  = 1 << kFftOrder;
 
@@ -202,8 +202,9 @@ public:
 
     struct BandResponse
     {
-        BiquadCoeffs coefficients;
+        std::array<BiquadCoeffs, kMaxCascadedSections> coefficients;
         int sections = 0;
+        bool repeatedSections = true;
         double sampleRate = 44100.0;
 
         double magnitudeDbAtFrequency (double freqHz) const noexcept;
@@ -301,6 +302,8 @@ private:
     const std::atomic<float>* const phaseInvertValue = apvts.getRawParameterValue ("global_phase_invert");
     const std::atomic<float>* const autoGainValue = apvts.getRawParameterValue ("global_auto_gain");
     const std::atomic<float>* const outputGainValue = apvts.getRawParameterValue ("global_output_gain");
+    const std::atomic<float>* const outputWidthValue = apvts.getRawParameterValue ("global_output_width");
+    juce::SmoothedValue<double> outputWidth { 1.0 };
 
     template <typename Sample>
     void processAudio (juce::AudioBuffer<Sample>& buffer);

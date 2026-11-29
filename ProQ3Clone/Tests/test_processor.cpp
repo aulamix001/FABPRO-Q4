@@ -80,6 +80,138 @@ void verifyResponse (double sampleRate, int blockSize, int channels)
     processor->releaseResources();
 }
 
+void verifyCutFilters()
+{
+    using Processor = ProQ3AudioProcessor;
+    auto processor = std::make_unique<Processor>();
+    auto layout = processor->getBusesLayout();
+    layout.inputBuses.set (1, juce::AudioChannelSet::disabled());
+    require (processor->setBusesLayout (layout), "Cut test layout rejected");
+    processor->setProcessingPrecision (juce::AudioProcessor::doublePrecision);
+    setParameter (*processor, "band01_used", 1.0f);
+    setParameter (*processor, "band01_enabled", 1.0f);
+
+    constexpr std::array<int, 10> orders { 1, 2, 3, 4, 5, 6, 8, 12, 16, 20 };
+    constexpr auto pi = juce::MathConstants<double>::pi;
+    constexpr int blockSize = 128;
+    juce::AudioBuffer<double> buffer (2, blockSize);
+    juce::MidiBuffer midi;
+    double maximumBrickwallDb = -120.0;
+    for (const double sampleRate : { 44100.0, 48000.0, 96000.0 })
+    {
+        for (const bool highPass : { false, true })
+        {
+            setParameter (*processor, "band01_shape", highPass ? Processor::kShapeLowCut : Processor::kShapeHighCut);
+            for (const auto normalizedCutoff : { 1000.0 / sampleRate, std::min (0.479, 29000.0 / sampleRate) })
+            {
+                setParameter (*processor, "band01_freq", static_cast<float> (sampleRate * normalizedCutoff));
+                for (size_t slope = 0; slope < orders.size(); ++slope)
+                {
+                    setParameter (*processor, "band01_q", slope == 9 ? 40.0f : 1.0f);
+                    setParameter (*processor, "band01_slope", static_cast<float> (slope));
+                    processor->prepareToPlay (sampleRate, blockSize);
+                    const auto parameters = processor->getBandParameters (0);
+                    const auto response = processor->makeBandResponse (parameters);
+                    const double t = std::tan (pi * parameters.freqHz / sampleRate);
+                    const auto frequency = [&] (double factor) { return sampleRate * std::atan (factor * t) / pi; };
+                    const auto expected = [highPass, order = orders[slope]] (double factor)
+                    {
+                        return -10.0 * std::log10 (1.0 + std::pow (highPass ? 1.0 / factor : factor, 2 * order));
+                    };
+                    const std::array<double, 3> factors { 0.8, 1.0, 1.25 };
+                    std::array<std::complex<double>, 3> actual {};
+                    std::array<std::complex<double>, 3> phase { 1.0, 1.0, 1.0 };
+                    std::array<std::complex<double>, 3> rotation {};
+                    for (size_t j = 0; j < factors.size(); ++j)
+                        rotation[j] = std::polar (1.0, -2.0 * pi * frequency (factors[j]) / sampleRate);
+                    for (int block = 0; block < 64; ++block)
+                    {
+                        buffer.clear();
+                        if (block == 0)
+                            buffer.setSample (0, 0, 1.0);
+                        processor->processBlock (buffer, midi);
+                        for (int sample = 0; sample < blockSize; ++sample)
+                        {
+                            const double output = buffer.getSample (0, sample);
+                            require (std::isfinite (output), "Non-finite cut impulse");
+                            for (size_t j = 0; j < factors.size(); ++j)
+                            {
+                                actual[j] += output * phase[j];
+                                phase[j] *= rotation[j];
+                            }
+                        }
+                    }
+                    for (size_t j = 0; j < factors.size(); ++j)
+                    {
+                        const double measured = 20.0 * std::log10 (std::abs (actual[j]));
+                        require (std::abs (measured - expected (factors[j])) < 0.02,
+                                 "Cut order or response disagrees with its prototype");
+                        require (std::abs (measured - response.magnitudeDbAtFrequency (frequency (factors[j]))) < 0.02,
+                                 "Displayed cut disagrees with audio output");
+                    }
+                    if (slope == 9)
+                    {
+                        for (int point = 0; point <= 256; ++point)
+                        {
+                            const double hz = 10.0 * std::pow (0.498 * sampleRate / 10.0, point / 256.0);
+                            maximumBrickwallDb = std::max (maximumBrickwallDb, response.magnitudeDbAtFrequency (hz));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    require (maximumBrickwallDb < 0.001, "Brickwall has unexpected passband gain");
+    std::cout << "120 cut impulse cases passed; maximum Brickwall graph gain "
+              << maximumBrickwallDb << " dB\n";
+    processor->releaseResources();
+}
+
+void verifyOutputWidth()
+{
+    using Processor = ProQ3AudioProcessor;
+    auto processor = std::make_unique<Processor>();
+    auto layout = processor->getBusesLayout();
+    layout.inputBuses.set (1, juce::AudioChannelSet::disabled());
+    require (processor->setBusesLayout (layout), "Width test layout rejected");
+    processor->setProcessingPrecision (juce::AudioProcessor::doublePrecision);
+    processor->prepareToPlay (48000.0, 256);
+    juce::AudioBuffer<double> buffer (2, 256);
+    juce::MidiBuffer midi;
+
+    const auto process = [&]
+    {
+        buffer.clear();
+        std::fill_n (buffer.getWritePointer (0), buffer.getNumSamples(), 0.5);
+        processor->processBlock (buffer, midi);
+    };
+    process();
+    require (std::abs (buffer.getSample (0, 0) - 0.5) < 1.0e-12 &&
+             std::abs (buffer.getSample (1, 0)) < 1.0e-12, "Default width changed stereo output");
+    setParameter (*processor, "global_output_width", 0.0f);
+    process();
+    require (buffer.getSample (0, 0) > 0.49, "Width automation jumped at the start of a block");
+    for (int i = 0; i < 4; ++i)
+        process();
+    require (std::abs (buffer.getSample (0, 0) - 0.25) < 1.0e-12 &&
+             std::abs (buffer.getSample (1, 0) - 0.25) < 1.0e-12, "Width 0% is not Mid only");
+    setParameter (*processor, "global_output_width", 200.0f);
+    for (int i = 0; i < 5; ++i)
+        process();
+    require (std::abs (buffer.getSample (0, 0) - 0.25) < 1.0e-12 &&
+             std::abs (buffer.getSample (1, 0) + 0.25) < 1.0e-12, "Width 200% is not Side only");
+
+    auto oldState = processor->apvts.copyState();
+    auto width = oldState.getChildWithProperty ("id", "global_output_width");
+    oldState.removeChild (width, nullptr);
+    juce::MemoryBlock oldStateBytes;
+    Processor::copyXmlToBinary (*oldState.createXml(), oldStateBytes);
+    processor->setStateInformation (oldStateBytes.getData(), static_cast<int> (oldStateBytes.getSize()));
+    require (std::abs (processor->apvts.getRawParameterValue ("global_output_width")->load() - 100.0f) < 0.01f,
+             "Legacy state inherited a non-neutral width");
+    processor->releaseResources();
+}
+
 void verifyDoublePathAndStateReset()
 {
     auto processor = std::make_unique<ProQ3AudioProcessor>();
@@ -442,6 +574,8 @@ int main (int argc, char** argv)
         verifyDoublePathAndStateReset();
         verifyExternalSidechain();
         verifyAdvancedDynamics();
+        verifyCutFilters();
+        verifyOutputWidth();
         for (const double sampleRate : { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 })
         {
             for (const int blockSize : { 32, 64, 128, 256, 512, 1024, 2048 })

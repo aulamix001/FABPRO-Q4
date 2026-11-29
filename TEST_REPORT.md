@@ -26,3 +26,11 @@ Os resultados Linux ainda não cobrem a matriz profissional completa de fase, re
 - VST3 e Standalone recompilados em Release no Linux. CTest passou novamente, incluindo o round-trip da mistura Relative e a abertura de sessões anteriores com a mistura em 0%.
 - O teste do processador real separou o canal esquerdo de detecção do canal direito de referência. Alternar a referência da entrada principal para o sidechain mudou a resposta medida de −5 dB para +4 dB. O passa-banda da referência rejeitou o tom de 6 kHz e voltou a produzir −5 dB.
 - O Steinberg Validator aprovou 47/47. O pluginval nível 10 com testes gráficos concluiu em SUCCESS. O teste do Standalone localizou os controles de referência no painel, acionou a monitoração e fechou a janela do painel.
+
+## Cortes e largura de saída após a auditoria
+
+O processador real passou em **120 combinações** de impulso, cobrindo dois sentidos de corte, dez escolhas de inclinação, duas frequências de corte por taxa e taxas de 44,1, 48 e 96 kHz. A DFT do áudio e a curva do editor concordaram com o protótipo em três pontos por combinação com tolerância de 0,02 dB. O corte Brickwall variou o Q armazenado para 40 no ensaio e manteve a resposta prevista de Q fixo. A varredura da curva teve pico inferior a 0,001 dB acima da unidade. A auditoria anterior permanece como registro dos picos do desenho substituído.
+
+A largura de saída passou em testes de identidade em 100%, isolamento de Mid em 0%, isolamento de Side em 200%, rampa ao alterar o parâmetro e restauração de estado sem o novo parâmetro para 100%. A matriz de 140 combinações e os testes anteriores continuam incluídos.
+
+A revisão final compilou VST3 e Standalone em Linux Release. CTest passou 2/2, Steinberg Validator 47/47 e pluginval nível 10 concluiu em SUCCESS. O Standalone abriu em Xvfb com os três rótulos Pre, Post e SC e o campo de largura na barra inferior. A comparação com o Kirchhoff comercial e a validação em Windows e Studio One continuam pendentes.

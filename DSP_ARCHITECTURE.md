@@ -23,3 +23,11 @@ Os parâmetros `dynx_*` são adicionados depois dos parâmetros existentes. A re
 A lei avançada usa a distância assinada entre o envelope filtrado e o limiar. Cada região aplica sua proporção e limita o resultado à faixa, com knee quadrático opcional. O detector Peak acompanha a amplitude retificada e o RMS acompanha a potência. A monitoração usa um estado de filtro dedicado para ouvir a fonte filtrada e nunca é serializada no estado do plugin.
 
 O manual Kirchhoff‑EQ 1.7.1, capítulo 6, documenta as funções Above/Below e Detect/Relative. O projeto usa um envelope de referência separado, com seleção de fonte, canal e passa-banda opcional. A mistura em dB é `nível Detect − mix × nível Reference` em sinais úteis. Um piso de −60 dB na referência limita a normalização. A influência da referência cai perto do silêncio digital. O limiar automático segue o nível combinado quando Relative está ativo. A configuração em 0% preserva o detector absoluto.
+
+## Cortes e largura estéreo
+
+Os cortes Low Cut e High Cut usam protótipos Butterworth de ordens 1, 2, 3, 4, 5, 6, 8, 12 e 16, com transformação bilinear e pré-deformação no ponto de corte. O caso Brickwall usa ordem 20 e Q fixo. Os demais cortes usam as seções do protótipo em Q 1 e, quando a ordem comporta pares de polos, o Q do usuário escala seu amortecimento. Os pares de menor Q vêm primeiro. A curva de banda multiplica as respostas das seções realmente usadas no áudio. Nenhum atraso fixo foi adicionado.
+
+O novo parâmetro global `global_output_width` vem após os parâmetros existentes. A largura preserva o sinal em 100%, retém apenas Mid em 0% e apenas Side em 200%. Uma rampa de 20 ms interpola o controle. Sinal mono e bypass geral continuam sem processamento de largura. Cargas de sessões sem o parâmetro novo preenchem 100%.
+
+Referência funcional do Kirchhoff‑EQ 1.7.1, capítulos 4 e 5, pp. 13, 16 e 21. Os cortes e a lei intermediária de largura são implementações do FABPRO-Q4. Os IDs e índices dos cortes foram preservados. Uma sessão antiga que usava os cortes pode soar diferente porque a curva foi corrigida.

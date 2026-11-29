@@ -53,6 +53,42 @@ namespace
             default:                                   return 1;
         }
     }
+
+    void designCut (const ProQ3AudioProcessor::BandParameters& parameters, double omega,
+                    std::array<ProQ3AudioProcessor::BiquadCoeffs, ProQ3AudioProcessor::kMaxCascadedSections>& stages,
+                    int& stageCount) noexcept
+    {
+        using P = ProQ3AudioProcessor;
+        constexpr std::array<int, 10> orders { 1, 2, 3, 4, 5, 6, 8, 12, 16, 20 };
+        const int index = juce::jlimit (0, static_cast<int> (orders.size()) - 1, parameters.slopeIndex);
+        const int order = orders[static_cast<size_t> (index)];
+        const bool highPass = parameters.shape == P::kShapeLowCut;
+        const double t = std::tan (0.5 * omega);
+        const double t2 = t * t;
+        const double qScale = index == P::kSlopeBrickwall ? 1.0 : juce::jlimit (0.025, 40.0, parameters.q);
+
+        stageCount = 0;
+        if ((order & 1) != 0)
+        {
+            const double b0 = (highPass ? 1.0 : t) / (1.0 + t);
+            stages[static_cast<size_t> (stageCount++)] = {
+                b0, highPass ? -b0 : b0, 0.0, (t - 1.0) / (t + 1.0), 0.0
+            };
+        }
+
+        // Lowest-Q pairs first keep the intermediate level down in the steeper cuts.
+        for (int pair = order / 2 - 1; pair >= 0; --pair)
+        {
+            const double damping = 2.0 * std::sin (kPi * (2 * pair + 1) / (2.0 * order)) / qScale;
+            const double a0 = 1.0 + damping * t + t2;
+            const double b0 = (highPass ? 1.0 : t2) / a0;
+            stages[static_cast<size_t> (stageCount++)] = {
+                b0, (highPass ? -2.0 : 2.0) * b0, b0,
+                2.0 * (t2 - 1.0) / a0, (1.0 - damping * t + t2) / a0
+            };
+        }
+    }
+
 }
 
 ProQ3AudioProcessor::ProQ3AudioProcessor()
@@ -104,7 +140,7 @@ ProQ3AudioProcessor::ProQ3AudioProcessor()
     for (const auto& parameterState : stateA)
     {
         const auto id = parameterState.getProperty ("id").toString();
-        if (id.contains ("_dynx_") || (id.startsWith ("band") && id.substring (4, 6).getIntValue() > legacyBandCount))
+        if (id == "global_output_width" || id.contains ("_dynx_") || (id.startsWith ("band") && id.substring (4, 6).getIntValue() > legacyBandCount))
             newParameterDefaults.appendChild (parameterState.createCopy(), nullptr);
     }
 }
@@ -143,7 +179,7 @@ bool ProQ3AudioProcessor::doesShapeSupportQ (int shape, int slopeIndex) noexcept
         return false;
     if (shape == kShapeNotch && slopeIndex == kSlope6dB)
         return false;
-    if ((shape == kShapeLowCut || shape == kShapeHighCut) && slopeIndex == kSlopeBrickwall)
+    if ((shape == kShapeLowCut || shape == kShapeHighCut) && (slopeIndex == kSlopeBrickwall || slopeIndex == kSlope6dB))
         return false;
     return true;
 }
@@ -435,6 +471,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout ProQ3AudioProcessor::createP
         addControl ("dynx_rel_q", "Reference Q", { 0.025f, 40.0f, 0.001f }, 1.0f, "");
     }
 
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "global_output_width", 3 }, "Output Width",
+        juce::NormalisableRange<float> (0.0f, 200.0f, 1.0f), 100.0f,
+        juce::AudioParameterFloatAttributes().withLabel ("%")));
+
     return { params.begin(), params.end() };
 }
 
@@ -455,6 +496,9 @@ void ProQ3AudioProcessor::prepareToPlay (double sampleRate, int /*samplesPerBloc
 
     for (size_t i = 0; i < dspBands.size(); ++i)
         resetBandDsp (i);
+
+    outputWidth.reset (currentSampleRate.load (std::memory_order_relaxed), 0.020);
+    outputWidth.setCurrentAndTargetValue (0.01 * outputWidthValue->load (std::memory_order_relaxed));
 
     soloBandPassState.reset();
     auditionDetector.reset();
@@ -717,6 +761,12 @@ void ProQ3AudioProcessor::computeFilterCascadeCoeffs (const BandParameters& para
     const double nyquist = 0.498 * sampleRate;
     const double f0 = juce::jlimit (10.0, nyquist, params.freqHz);
     const double w0 = 2.0 * kPi * f0 / sampleRate;
+    if (params.shape == kShapeLowCut || params.shape == kShapeHighCut)
+    {
+        designCut (params, w0, outCoeffs, outNumSections);
+        return;
+    }
+
     const double cosW0 = std::cos (w0);
     const double sinW0 = std::sin (w0);
 
@@ -813,44 +863,6 @@ void ProQ3AudioProcessor::computeFilterCascadeCoeffs (const BandParameters& para
             const double a0 =           (A + 1.0) - (A - 1.0) * cosW0 + 2.0 * sqrtA * alpha;
             const double a1 =  2.0 *     ((A - 1.0) - (A + 1.0) * cosW0);
             const double a2 =           (A + 1.0) - (A - 1.0) * cosW0 - 2.0 * sqrtA * alpha;
-            const double invA0 = 1.0 / a0;
-
-            section.b0 = b0 * invA0;
-            section.b1 = b1 * invA0;
-            section.b2 = b2 * invA0;
-            section.a1 = a1 * invA0;
-            section.a2 = a2 * invA0;
-            break;
-        }
-
-        case kShapeLowCut: // High-Pass
-        {
-            const double alpha = sinW0 / (2.0 * qComp);
-            const double b0 =  (1.0 + cosW0) * 0.5;
-            const double b1 = -(1.0 + cosW0);
-            const double b2 =  (1.0 + cosW0) * 0.5;
-            const double a0 =   1.0 + alpha;
-            const double a1 =  -2.0 * cosW0;
-            const double a2 =   1.0 - alpha;
-            const double invA0 = 1.0 / a0;
-
-            section.b0 = b0 * invA0;
-            section.b1 = b1 * invA0;
-            section.b2 = b2 * invA0;
-            section.a1 = a1 * invA0;
-            section.a2 = a2 * invA0;
-            break;
-        }
-
-        case kShapeHighCut: // Low-Pass
-        {
-            const double alpha = sinW0 / (2.0 * qComp);
-            const double b0 =  (1.0 - cosW0) * 0.5;
-            const double b1 =   1.0 - cosW0;
-            const double b2 =  (1.0 - cosW0) * 0.5;
-            const double a0 =   1.0 + alpha;
-            const double a1 =  -2.0 * cosW0;
-            const double a2 =   1.0 - alpha;
             const double invA0 = 1.0 / a0;
 
             section.b0 = b0 * invA0;
@@ -959,11 +971,11 @@ ProQ3AudioProcessor::BandResponse ProQ3AudioProcessor::makeBandResponse (BandPar
         return response;
 
     response.sampleRate = currentSampleRate.load (std::memory_order_relaxed);
+    response.repeatedSections = parameters.shape != kShapeLowCut && parameters.shape != kShapeHighCut;
     const double gainScale = apvts.getRawParameterValue ("global_gain_scale")->load (std::memory_order_relaxed) * 0.01;
     parameters.enabled = true;
-    std::array<BiquadCoeffs, kMaxCascadedSections> coeffs;
-    computeFilterCascadeCoeffs (parameters, response.sampleRate, gainScale, dynamicGainDb, coeffs, response.sections);
-    response.coefficients = coeffs.front();
+    computeFilterCascadeCoeffs (parameters, response.sampleRate, gainScale, dynamicGainDb,
+                                response.coefficients, response.sections);
     return response;
 }
 
@@ -979,15 +991,17 @@ double ProQ3AudioProcessor::BandResponse::magnitudeDbAtFrequency (double freqHz)
     const std::complex<double> z1 (std::cos (-w), std::sin (-w));
     const auto z2 = z1 * z1;
 
-    const auto& c = coefficients;
-    const std::complex<double> num = c.b0 + c.b1 * z1 + c.b2 * z2;
-    const std::complex<double> den = 1.0  + c.a1 * z1 + c.a2 * z2;
-
-    const double sectionMag = std::abs (num / den);
-    if (sectionMag <= 1.0e-12)
-        return -120.0;
-
-    return 20.0 * std::log10 (sectionMag) * static_cast<double> (sections);
+    double magnitude = 1.0;
+    const int distinctSections = repeatedSections ? 1 : sections;
+    for (int i = 0; i < distinctSections; ++i)
+    {
+        const auto& c = coefficients[static_cast<size_t> (i)];
+        const std::complex<double> num = c.b0 + c.b1 * z1 + c.b2 * z2;
+        const std::complex<double> den = 1.0 + c.a1 * z1 + c.a2 * z2;
+        magnitude *= std::abs (num / den);
+    }
+    const double db = 20.0 * std::log10 (juce::jmax (1.0e-30, magnitude));
+    return juce::jmax (-120.0, repeatedSections ? sections * db : db);
 }
 
 double ProQ3AudioProcessor::getBandMagnitudeDbAtFrequency (int bandIndex, double freqHz, bool includeDynamicGain) const noexcept
@@ -1537,6 +1551,25 @@ void ProQ3AudioProcessor::processAudio (juce::AudioBuffer<Sample>& buffer)
                 }
             }
             autoMakeupDb = juce::jlimit (-18.0, 18.0, autoMakeupDb);
+        }
+
+        if (rightChannel != nullptr)
+        {
+            const double targetWidth = 0.01 * outputWidthValue->load (std::memory_order_relaxed);
+            outputWidth.setTargetValue (targetWidth);
+            if (outputWidth.isSmoothing() || targetWidth < 1.0 || targetWidth > 1.0)
+            {
+                for (int sample = 0; sample < numSamples; ++sample)
+                {
+                    const double width = outputWidth.getNextValue();
+                    const double left = leftChannel[sample];
+                    const double right = rightChannel[sample];
+                    const double mid = 0.5 * (left + right) * std::min (1.0, 2.0 - width);
+                    const double side = 0.5 * (left - right) * std::min (1.0, width);
+                    leftChannel[sample] = static_cast<Sample> (mid + side);
+                    rightChannel[sample] = static_cast<Sample> (mid - side);
+                }
+            }
         }
 
         auto linearGain = juce::Decibels::decibelsToGain (static_cast<Sample> (outGainDb + autoMakeupDb));

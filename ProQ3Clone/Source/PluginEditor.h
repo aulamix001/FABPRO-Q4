@@ -221,18 +221,21 @@ private:
 
     // Bottom Bar
     juce::Label        processingModeLabel;
-    juce::ToggleButton analyzerToggleButton { "Analyzer" };
+    juce::ToggleButton analyzerToggleButton { "Post" };
+    juce::ToggleButton analyzerPreButton { "Pre" };
+    juce::ToggleButton analyzerSidechainButton { "SC" };
     juce::ToggleButton pianoToggleButton    { "Piano" };
     juce::TextButton   range12Button        { "12 dB" };
     juce::TextButton   range30Button        { "30 dB" };
     juce::ComboBox     displayRangeBox;
     juce::Slider       outputGainSlider;
+    juce::Slider       outputWidthSlider;
     juce::ToggleButton globalBypassButton   { "Bypass" };
 
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>   analyzerPostAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> analyzerPostAttachment, analyzerPreAttachment, analyzerSidechainAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>   pianoDisplayAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> displayRangeAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>   outputGainAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>   outputGainAttachment, outputWidthAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>   globalBypassAttachment;
 
     int attachedBandIndex = -1;

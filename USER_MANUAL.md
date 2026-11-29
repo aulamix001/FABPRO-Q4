@@ -40,3 +40,11 @@ O painel usa os controles Auto/Manual e SC já existentes na banda. No modo avan
 Use o menu Presets ou as setas laterais. Um preset substitui as bandas e preserva controles globais como ganho de saída. A/B alterna entre dois conjuntos de ajustes da instância. A sessão da DAW guarda os parâmetros ativos.
 
 O processamento usa filtros IIR com latência fixa reportada de zero amostras. O analisador existente mostra o espectro nos pontos de captura configurados. Modos FIR, processamento espectral, perfis do assistente e exportação de biblioteca de presets ainda estão pendentes.
+
+## Cortes, espectro e largura de saída
+
+**Low Cut** remove graves e **High Cut** remove agudos. As inclinações discretas vão de 6 a 96 dB/oitava. **Brickwall** é o corte mais íngreme, de 20ª ordem e Q fixo. Sessões antigas preservam a seleção, mas os cortes passam a usar o novo desenho e podem soar diferentes.
+
+Use **Pre**, **Post** e **SC** para mostrar os espectros antes do EQ, depois do EQ ou do barramento auxiliar. Você pode mostrar somente o SC, inclusive com limiar automático na dinâmica avançada.
+
+O controle em porcentagem ao lado do ganho de saída ajusta a largura estéreo. **0%** isola Mid, **100%** mantém a imagem de entrada e **200%** isola Side. O controle atua na saída estéreo.

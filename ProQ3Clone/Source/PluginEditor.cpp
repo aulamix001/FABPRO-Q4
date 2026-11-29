@@ -967,6 +967,13 @@ ProQ3AudioProcessorEditor::ProQ3AudioProcessorEditor (ProQ3AudioProcessor& p)
     addAndMakeVisible (analyzerToggleButton);
     analyzerPostAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         audioProcessor.apvts, "analyzer_post", analyzerToggleButton);
+    addAndMakeVisible (analyzerPreButton);
+    analyzerPreAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        audioProcessor.apvts, "analyzer_pre", analyzerPreButton);
+    addAndMakeVisible (analyzerSidechainButton);
+    analyzerSidechainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        audioProcessor.apvts, "analyzer_sc", analyzerSidechainButton);
+
 
     addAndMakeVisible (pianoToggleButton);
     pianoDisplayAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
@@ -997,6 +1004,15 @@ ProQ3AudioProcessorEditor::ProQ3AudioProcessorEditor (ProQ3AudioProcessor& p)
     addAndMakeVisible (outputGainSlider);
     outputGainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
         audioProcessor.apvts, "global_output_gain", outputGainSlider);
+    outputWidthSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    outputWidthSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 42, 20);
+    outputWidthSlider.setTextValueSuffix ("%");
+    outputWidthSlider.setTitle ("Stereo width");
+    outputWidthSlider.setTooltip ("Stereo width (0% Mid, 100% Stereo, 200% Side)");
+    addAndMakeVisible (outputWidthSlider);
+    outputWidthAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+        audioProcessor.apvts, "global_output_width", outputWidthSlider);
+
 
     addAndMakeVisible (globalBypassButton);
     globalBypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
@@ -1976,33 +1992,38 @@ void ProQ3AudioProcessorEditor::drawSpectrumAnalyzer (juce::Graphics& g, juce::R
     const bool showPre  = audioProcessor.apvts.getRawParameterValue ("analyzer_pre")->load() >= 0.5f;
     const bool showPost = audioProcessor.apvts.getRawParameterValue ("analyzer_post")->load() >= 0.5f;
 
-    if ((! showPre && ! showPost) || smoothedPostSpectrumDb.empty())
+    const bool showSidechain = audioProcessor.apvts.getRawParameterValue ("analyzer_sc")->load() >= 0.5f;
+    if (! showPre && ! showPost && ! showSidechain)
         return;
 
     g.saveState();
     g.reduceClipRegion (area);
 
     const double sr = audioProcessor.getCurrentSampleRate();
-    const int numBins = static_cast<int> (smoothedPostSpectrumDb.size());
 
     auto buildSpectrumPath = [&] (const std::vector<float>& magDb, juce::Path& strokePath, juce::Path& fillPath)
     {
-        if (magDb.empty())
+        const int numBins = static_cast<int> (magDb.size());
+        if (numBins < 2)
             return;
 
         const float bottomY = static_cast<float> (area.getBottom());
         bool started = false;
+        float lastX = static_cast<float> (area.getX());
 
         for (int px = area.getX(); px <= area.getRight(); px += 2)
         {
             const double freq = xToFrequency (static_cast<float> (px));
             const double exactBin = (freq * static_cast<double> (ProQ3AudioProcessor::kFftSize)) / sr;
-            const int bin0 = juce::jlimit (1, numBins - 2, static_cast<int> (exactBin));
+            if (exactBin > numBins - 1)
+                break;
+            const int bin0 = juce::jmin (numBins - 2, static_cast<int> (exactBin));
             const float frac = static_cast<float> (exactBin - static_cast<double> (bin0));
             const float db = magDb[static_cast<size_t> (bin0)] * (1.0f - frac)
                            + magDb[static_cast<size_t> (bin0 + 1)] * frac;
 
             const float y = analyzerDbToY (static_cast<double> (db));
+            lastX = static_cast<float> (px);
             if (! started)
             {
                 strokePath.startNewSubPath (static_cast<float> (px), y);
@@ -2019,7 +2040,7 @@ void ProQ3AudioProcessorEditor::drawSpectrumAnalyzer (juce::Graphics& g, juce::R
 
         if (started)
         {
-            fillPath.lineTo (static_cast<float> (area.getRight()), bottomY);
+            fillPath.lineTo (lastX, bottomY);
             fillPath.closeSubPath();
         }
     };
@@ -2046,17 +2067,12 @@ void ProQ3AudioProcessorEditor::drawSpectrumAnalyzer (juce::Graphics& g, juce::R
         g.strokePath (postStroke, juce::PathStrokeType (1.25f));
     }
 
-    // Se a banda selecionada estiver com External Sidechain ativo, desenha o espectro do Sidechain em vermelho claro (Manual p. 25)
-    if (attachedBandIndex >= 0 && ! smoothedSidechainSpectrumDb.empty())
+    if (showSidechain && ! smoothedSidechainSpectrumDb.empty())
     {
-        const auto bp = audioProcessor.getBandParameters (attachedBandIndex);
-        if (! bp.dynAutoThresh && bp.dynExtSidechain)
-        {
-            juce::Path scStroke, scFill;
-            buildSpectrumPath (smoothedSidechainSpectrumDb, scStroke, scFill);
-            g.setColour (juce::Colour (0xaaee5555));
-            g.strokePath (scStroke, juce::PathStrokeType (1.2f));
-        }
+        juce::Path scStroke, scFill;
+        buildSpectrumPath (smoothedSidechainSpectrumDb, scStroke, scFill);
+        g.setColour (juce::Colour (0xaaee5555));
+        g.strokePath (scStroke, juce::PathStrokeType (1.2f));
     }
 
     g.restoreState();
@@ -2581,9 +2597,11 @@ void ProQ3AudioProcessorEditor::resized()
     const int by = bottomBarBounds.getY() + 6;
     const int bh = 24;
 
-    processingModeLabel.setBounds    (12,  by, 128, bh);
-    analyzerToggleButton.setBounds (148, by, 86,  bh);
-    pianoToggleButton.setBounds    (242, by, 72,  bh);
+    processingModeLabel.setBounds  (12,  by, 88, bh);
+    analyzerPreButton.setBounds    (100, by, 52, bh);
+    analyzerToggleButton.setBounds (152, by, 56, bh);
+    analyzerSidechainButton.setBounds (208, by, 50, bh);
+    pianoToggleButton.setBounds    (258, by, 67, bh);
 
     const int midX = juce::jlimit (368, bottomBarBounds.getRight() - 410, bottomBarBounds.getCentreX());
     range12Button.setBounds   (midX - 40, by, 54, bh);
@@ -2591,5 +2609,6 @@ void ProQ3AudioProcessorEditor::resized()
     displayRangeBox.setBounds (midX + 78, by, 72, bh);
 
     globalBypassButton.setBounds (bottomBarBounds.getRight() - 84, by, 72, bh);
-    outputGainSlider.setBounds   (bottomBarBounds.getRight() - 250, by, 158, bh);
+    outputWidthSlider.setBounds  (bottomBarBounds.getRight() - 255, by, 76, bh);
+    outputGainSlider.setBounds   (bottomBarBounds.getRight() - 175, by, 83, bh);
 }
