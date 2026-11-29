@@ -128,7 +128,7 @@ ProQ3AudioProcessor::ProQ3AudioProcessor()
             parameter ("dynx_rel_sc"),
             parameter ("dynx_rel_filter"),
             parameter ("dynx_rel_freq"),
-            parameter ("dynx_rel_q")
+            parameter ("dynx_rel_q"), parameter ("dynx_onset")
         };
         currentDynamicGainDb[static_cast<size_t> (i)].store (0.0f, std::memory_order_relaxed);
         currentDetectorLevelDb[static_cast<size_t> (i)].store (-100.0f, std::memory_order_relaxed);
@@ -476,6 +476,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout ProQ3AudioProcessor::createP
         juce::NormalisableRange<float> (0.0f, 200.0f, 1.0f), 100.0f,
         juce::AudioParameterFloatAttributes().withLabel ("%")));
 
+    for (int i = 0; i < kMaxBands; ++i)
+        params.push_back (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID { getBandParamID (i, "dynx_onset"), 3 },
+            "Band " + juce::String (i + 1) + " Onset",
+            juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f,
+            juce::AudioParameterFloatAttributes().withLabel ("%")));
+
     return { params.begin(), params.end() };
 }
 
@@ -590,6 +597,7 @@ ProQ3AudioProcessor::BandParameters ProQ3AudioProcessor::getBandParameters (int 
         bp.relativeFilter = getVal (values.relativeFilter, 0.0f) >= 0.5f;
         bp.relativeFrequency = getVal (values.relativeFrequency, 1000.0f);
         bp.relativeQ = getVal (values.relativeQ, 1.0f);
+        bp.onsetMix = 0.01 * getVal (values.onsetMix, 0.0f);
     }
     return bp;
 }
@@ -619,6 +627,19 @@ void ProQ3AudioProcessor::prepareBandDetector (const BandParameters& bp,
 
     state.attackCoeff = std::exp (-1.0 / juce::jmax (1.0, attackSec * sampleRate));
     state.releaseCoeff = std::exp (-1.0 / juce::jmax (1.0, releaseSec * sampleRate));
+
+    const bool onset = bp.advanced && bp.onsetMix > 0.0;
+    if (onset != state.onsetWasActive)
+    {
+        state.onsetFastLevel = 0.0;
+        state.onsetSlowLevel = 0.0;
+        state.onsetWasActive = onset;
+    }
+    if (onset)
+    {
+        state.onsetFastCoeff = std::exp (-1.0 / (0.003 * sampleRate));
+        state.onsetSlowCoeff = std::exp (-1.0 / (0.080 * sampleRate));
+    }
 
     state.autoReferenceCoeff = std::exp (-1.0 / juce::jmax (1.0, 0.35 * sampleRate));
 }
@@ -664,6 +685,16 @@ double ProQ3AudioProcessor::processDynamicEnvelopeSample (const BandParameters& 
                                          : envDb;
             dynState.relativeAutoReady = true;
         }
+    }
+    if (dynState.onsetWasActive)
+    {
+        auto& fast = dynState.onsetFastLevel;
+        auto& slow = dynState.onsetSlowLevel;
+        fast += (1.0 - dynState.onsetFastCoeff) * (absolute - fast);
+        slow += (1.0 - dynState.onsetSlowCoeff) * (absolute - slow);
+        const double onsetPart = juce::jmax (0.0, fast - slow) / juce::jmax (1.0e-6, fast);
+        const double emphasis = 1.0 - bp.onsetMix * (1.0 - onsetPart);
+        envDb = juce::jmax (-100.0, envDb + 20.0 * std::log10 (juce::jmax (1.0e-5, emphasis)));
     }
     dynState.detectorLevelDb = envDb;
 

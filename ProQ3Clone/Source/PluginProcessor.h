@@ -99,6 +99,7 @@ public:
         bool relativeFilter = false;
         double relativeFrequency = 1000.0;
         double relativeQ = 1.0;
+        double onsetMix = 0.0;
     };
 
     struct BandDynamicState
@@ -115,6 +116,11 @@ public:
         double relativeAutoLevelDb = 0.0;
         bool relativeAutoReady = false;
         bool relativeWasActive = false;
+        bool onsetWasActive = false;
+        double onsetFastCoeff = 0.0;
+        double onsetSlowCoeff = 0.0;
+        double onsetFastLevel = 0.0;
+        double onsetSlowLevel = 0.0;
         double fastEnvLin      = 0.0;   // Envelope rápido do sinal detector
         double slowAutoRefLin  = 0.01;  // Referência adaptativa lenta para o modo Auto Threshold
         double smoothedGainModDb = 0.0; // Ganho dinâmico atual (redução < 0 ou expansão > 0) em dB
@@ -129,6 +135,9 @@ public:
             relativeEnvelope = 0.0;
             relativeAutoReady = false;
             relativeWasActive = false;
+            onsetWasActive = false;
+            onsetFastLevel = 0.0;
+            onsetSlowLevel = 0.0;
             slowAutoRefLin = 0.01;
             smoothedGainModDb = 0.0;
             detectorLevelDb = -100.0;
@@ -294,6 +303,7 @@ private:
         const std::atomic<float>* relativeFilter = nullptr;
         const std::atomic<float>* relativeFrequency = nullptr;
         const std::atomic<float>* relativeQ = nullptr;
+        const std::atomic<float>* onsetMix = nullptr;
     };
 
     std::array<BandParameterValues, kMaxBands> bandParameterValues;

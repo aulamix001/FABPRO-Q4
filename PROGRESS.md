@@ -10,8 +10,9 @@
 
 A primeira etapa de dinâmica avançada implementa Above/Below, detector com frequência e Q separados, Peak/RMS, ataque, release, knee, monitoração e caminho Relative com fonte e canal independentes. O modo simples continua sendo o padrão para sessões antigas.
 
-Permanecem pendentes o modo de detecção de transientes, lookahead, as famílias originais de curvas analógicas, os modos FIR e misto, oversampling com benefício medido e as opções de análise e fluxo de trabalho documentadas nos capítulos 3, 4 e 7 do manual.
+Permanecem pendentes lookahead, as famílias originais de curvas analógicas, os modos FIR e misto, oversampling com benefício medido e as opções de análise e fluxo de trabalho documentadas nos capítulos 3, 4 e 7 do manual.
 
 ## Aplicação pós-auditoria
 
 A revisão corrige o filtro Brickwall, as ordens dos cortes e a correspondência entre áudio e gráfico. Também expõe Pre/Post/SC independentes e largura estéreo de saída. A auditoria das 175 perguntas permanece um registro da revisão anterior `1d201b9`. A verificação de paridade com o binário comercial continua pendente.
+- Onset conecta a ênfase de ataques ao detector avançado de cada banda. O fluxo e a matriz de testes estão em `replica/`. A comparação numérica com o produto comercial continua pendente.

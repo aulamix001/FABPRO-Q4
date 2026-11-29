@@ -408,6 +408,69 @@ void verifyAdvancedDynamics()
     processor->releaseResources();
 }
 
+void verifyOnsetEnvelope()
+{
+    using Processor = ProQ3AudioProcessor;
+    auto processor = std::make_unique<Processor>();
+    processor->setProcessingPrecision (juce::AudioProcessor::doublePrecision);
+    const auto setBand = [&] (const char* suffix, float value)
+    {
+        setParameter (*processor, Processor::getBandParamID (0, suffix), value);
+    };
+    setBand ("used", 1.0f);
+    setBand ("enabled", 1.0f);
+    setBand ("freq", 1000.0f);
+    setBand ("dynx_enabled", 1.0f);
+    setBand ("dyn_auto", 0.0f);
+    setBand ("dyn_thresh", -24.0f);
+    setBand ("dyn_ext_sc", 1.0f);
+    setBand ("dynx_above_range", -6.0f);
+    setBand ("dynx_below_range", 0.0f);
+
+    constexpr double rate = 48000.0;
+    constexpr int blockSize = 48;
+    juce::AudioBuffer<double> audio (4, blockSize);
+    juce::MidiBuffer midi;
+    const auto measure = [&] (float onset)
+    {
+        setBand ("dynx_onset", onset);
+        processor->prepareToPlay (rate, blockSize);
+        double strongestAttack = 0.0;
+        double tailGain = 0.0;
+        double lateAttack = 0.0;
+        for (int block = 0; block < 1600; ++block)
+        {
+            const bool active = (block >= 100 && block < 950) || block >= 1450;
+            for (int sample = 0; sample < blockSize; ++sample)
+            {
+                const double sine = std::sin (juce::MathConstants<double>::twoPi * sample / blockSize);
+                audio.setSample (0, sample, 0.1 * sine);
+                audio.setSample (1, sample, 0.1 * sine);
+                audio.setSample (2, sample, active ? 0.8 * sine : 0.0);
+                audio.setSample (3, sample, active ? 0.8 * sine : 0.0);
+            }
+            processor->processBlock (audio, midi);
+            const double gain = processor->getBandDynamicGainDb (0);
+            if (block >= 100 && block < 180)
+                strongestAttack = std::min (strongestAttack, gain);
+            if (block == 900)
+                tailGain = gain;
+            if (block >= 1450 && block < 1530)
+                lateAttack = std::min (lateAttack, gain);
+        }
+        return std::array<double, 3> { strongestAttack, tailGain, lateAttack };
+    };
+
+    const auto baseline = measure (0.0f);
+    const auto focused = measure (100.0f);
+    require (baseline[1] < -5.9, "0% Onset altered steady-state dynamic processing");
+    require (focused[0] < -4.0 && focused[2] < -4.0, "100% Onset failed to detect repeated attacks");
+    require (std::abs (focused[1]) < 0.1, "100% Onset continued reducing the sustained signal");
+    std::cout << "Onset baseline sustained " << baseline[1] << " dB; focused attack "
+              << focused[0] << " dB; focused sustained " << focused[1] << " dB\n";
+    processor->releaseResources();
+}
+
 void verifyExtendedSlotsAndLegacyState()
 {
     auto processor = std::make_unique<ProQ3AudioProcessor>();
@@ -439,6 +502,7 @@ void verifyExtendedSlotsAndLegacyState()
              "Allocator accepted a band past the last slot");
     setParameter (*processor, "band01_dynx_enabled", 1.0f);
     setParameter (*processor, "band01_dynx_rel_mix", 75.0f);
+    setParameter (*processor, "band01_dynx_onset", 50.0f);
     juce::MemoryBlock extendedBinary;
     processor->getStateInformation (extendedBinary);
 
@@ -446,6 +510,8 @@ void verifyExtendedSlotsAndLegacyState()
     require (! processor->getBandParameters (0).advanced, "Legacy state inherited advanced mode");
     require (*processor->apvts.getRawParameterValue ("band01_dynx_rel_mix") < 0.001f,
              "Legacy state inherited relative mix");
+    require (processor->apvts.getRawParameterValue ("band01_dynx_onset")->load() < 0.001f,
+             "Legacy state inherited onset mix");
     require (std::abs (processor->getBandParameters (23).gainDb - 2.5) < 0.001,
              "Legacy band gain was not restored");
     for (int band = 24; band < 32; ++band)
@@ -456,6 +522,7 @@ void verifyExtendedSlotsAndLegacyState()
     require (processor->getBandParameters (0).advanced, "State lost advanced mode");
     require (std::abs (processor->getBandParameters (0).relativeMix - 75.0) < 0.001,
              "State lost relative mix");
+    require (std::abs (processor->getBandParameters (0).onsetMix - 0.5) < 0.001, "State lost onset mix");
     require (processor->getBandParameters (31).used, "Extended state lost slot 32");
     require (std::abs (processor->getBandParameters (31).gainDb - 1.0) < 0.001,
              "Extended state lost slot 32 gain");
@@ -574,6 +641,7 @@ int main (int argc, char** argv)
         verifyDoublePathAndStateReset();
         verifyExternalSidechain();
         verifyAdvancedDynamics();
+        verifyOnsetEnvelope();
         verifyCutFilters();
         verifyOutputWidth();
         for (const double sampleRate : { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 })

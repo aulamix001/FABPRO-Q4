@@ -12,3 +12,7 @@ O acesso direto à documentação do [FabFilter Pro-Q](https://www.fabfilter.com
 ## Detect e Relative
 
 O capítulo 6 do manual TBTECH 1.7.1, pp. 25–26, descreve as regiões Above/Below e os caminhos Detect/Relative com escolha separada de faixa, fonte e canal. O FABPRO-Q4 usa uma lei própria de modulação. A combinação em dB, os limites perto do silêncio e o seguimento do limiar automático estão documentados em DSP_ARCHITECTURE.md. A comparação é funcional e usa sinais sintéticos no FABPRO-Q4.
+
+## Onset
+
+A p. 26 do manual Kirchhoff-EQ 1.7.1 descreve um controle que aumenta a participação dos transientes na detecção. A lei exata do produto comercial fica indeterminada pelo texto. No FABPRO-Q4, o controle usa a diferença positiva entre dois seguidores exponenciais da amplitude filtrada, de 3 ms e 80 ms. A mistura atenua o nível do detector onde o envelope rápido se aproxima do lento. O limiar automático continua baseado no envelope anterior ao ajuste Onset.

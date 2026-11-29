@@ -18,3 +18,4 @@
 - Corrigidos Low Cut e High Cut com ordens reais, incluindo seções de primeira ordem nas inclinações ímpares. O Brickwall agora usa um corte Butterworth monotônico de ordem 20.
 - A curva do editor calcula a resposta de todas as seções dos cortes. Os traços Pre, Post e SC do analisador passaram a ter controles independentes.
 - Adicionado controle global de largura estéreo, neutro em 100%, com rampa de 20 ms.
+- Adicionado Onset ao painel Advanced Dynamics. A mistura privilegia os ataques do sinal de detecção e é neutra em 0%.

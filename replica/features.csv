@@ -1,0 +1,4 @@
+feature,area,priority,original,clone,notes
+Onset,Advanced Dynamics,must,Manual 1.7.1 p. 26,yes,Detector próprio baseado em dois envelopes com constantes fixas
+Persistência de Onset,Estado,must,Não confirmada no manual,yes,Automação por banda e default 0 para estados anteriores
+Paridade sonora,Validação,should,Sem render comercial,unknown,Exige render do original com parâmetros conhecidos

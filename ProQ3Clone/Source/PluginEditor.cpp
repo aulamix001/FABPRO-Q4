@@ -604,7 +604,7 @@ namespace
             detectRouteAttachment = std::make_unique<ComboAttachment> (state, id ("dynx_det_channel"), detectorChannel);
             refRouteAttachment = std::make_unique<ComboAttachment> (state, id ("dynx_rel_channel"), referenceChannel);
 
-            constexpr std::array<std::array<const char*, 3>, 12> controls {{
+            constexpr std::array<std::array<const char*, 3>, 13> controls {{
                 {{ "Detector frequency", "dynx_det_freq", " Hz" }},
                 {{ "Detector Q", "dynx_det_q", "" }},
                 {{ "Above range", "dynx_above_range", " dB" }},
@@ -616,7 +616,8 @@ namespace
                 {{ "Knee", "dynx_knee", " dB" }},
                 {{ "Relative mix", "dynx_rel_mix", "%" }},
                 {{ "Reference frequency", "dynx_rel_freq", " Hz" }},
-                {{ "Reference Q", "dynx_rel_q", "" }}
+                {{ "Reference Q", "dynx_rel_q", "" }},
+                {{ "Onset", "dynx_onset", "%" }}
             }};
             for (size_t i = 0; i < controls.size(); ++i)
             {
@@ -625,6 +626,8 @@ namespace
                 sliders[i].setTextBoxStyle (juce::Slider::TextBoxRight, false, 86, 24);
                 sliders[i].setTextValueSuffix (controls[i][2]);
                 sliders[i].setTitle (controls[i][0]);
+                if (i == controls.size() - 1)
+                    sliders[i].setTooltip ("0% follows the full envelope. Higher values favour attacks.");
                 addAndMakeVisible (labels[i]);
                 addAndMakeVisible (sliders[i]);
                 attachments[i] = std::make_unique<SliderAttachment> (state, id (controls[i][1]), sliders[i]);
@@ -658,7 +661,7 @@ namespace
             independent.setBounds (switches.removeFromLeft (177));
             rms.setBounds (switches);
 
-            for (size_t i = 0; i < sliders.size(); ++i)
+            for (size_t i = 0; i + 1 < sliders.size(); ++i)
             {
                 auto& column = i < 9 ? controls : reference;
                 auto row = column.removeFromTop (30);
@@ -674,6 +677,11 @@ namespace
             referenceChannel.setBounds (referenceRow.reduced (0, 3));
             referenceSidechain.setBounds (reference.removeFromTop (28));
             filterReference.setBounds (reference.removeFromTop (28));
+            reference.removeFromTop (8);
+            auto onsetRow = reference.removeFromTop (30);
+            labels.back().setBounds (onsetRow.removeFromLeft (126));
+            sliders.back().setBounds (onsetRow);
+
         }
 
     private:
@@ -691,9 +699,9 @@ namespace
         juce::ToggleButton filterReference { "Filter reference" };
         juce::ComboBox detectorChannel, referenceChannel;
         juce::Label detectorChannelLabel, referenceChannelLabel;
-        std::array<juce::Label, 12> labels;
-        std::array<juce::Slider, 12> sliders;
-        std::array<std::unique_ptr<SliderAttachment>, 12> attachments;
+        std::array<juce::Label, 13> labels;
+        std::array<juce::Slider, 13> sliders;
+        std::array<std::unique_ptr<SliderAttachment>, 13> attachments;
         std::unique_ptr<ButtonAttachment> advancedAttachment, detectorAttachment, rmsAttachment;
         std::unique_ptr<ButtonAttachment> referenceFilterAttachment, referenceSidechainAttachment;
         std::unique_ptr<ComboAttachment> detectRouteAttachment, refRouteAttachment;

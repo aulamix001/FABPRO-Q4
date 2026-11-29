@@ -34,3 +34,11 @@ O processador real passou em **120 combinações** de impulso, cobrindo dois sen
 A largura de saída passou em testes de identidade em 100%, isolamento de Mid em 0%, isolamento de Side em 200%, rampa ao alterar o parâmetro e restauração de estado sem o novo parâmetro para 100%. A matriz de 140 combinações e os testes anteriores continuam incluídos.
 
 A revisão final compilou VST3 e Standalone em Linux Release. CTest passou 2/2, Steinberg Validator 47/47 e pluginval nível 10 concluiu em SUCCESS. O Standalone abriu em Xvfb com os três rótulos Pre, Post e SC e o campo de largura na barra inferior. A comparação com o Kirchhoff comercial e a validação em Windows e Studio One continuam pendentes.
+
+## Onset por banda
+
+O teste usa sidechain senoidal em 1 kHz, dois ataques com um intervalo de silêncio e janela de sustentação. A 48 kHz, o ganho dinâmico registrado foi **−6,000 dB** no trecho sustentado com Onset 0%. Com Onset 100%, foi **−5,997 dB** no primeiro ataque e **−0,011 dB** no trecho sustentado. O segundo ataque voltou a provocar corte superior a 4 dB. O round-trip de 50% e a migração de estado legado para 0% passaram.
+
+O VST3 e o Standalone compilaram no Linux Release. CTest passou 2/2, Steinberg Validator passou 47/47 e pluginval nível 10 terminou em SUCCESS. O teste Xvfb abriu Advanced Dynamics pelo menu da banda, localizou Onset e fechou o painel. A resposta comercial e a validação no Windows continuam pendentes.
+
+O REA CLI 6.10.1 inspecionou a tabela de exportações do ELF próprio, com `ModuleEntry`, `ModuleExit` e `GetPluginFactory` presentes. Evidência REA `ev_c8e4d62f00e93f90c473ac9fd52703a8ba79815306895c2148a9316a269c75ae`. Essa inspeção estática verifica a tabela de exportações. Os ensaios de áudio e ABI dinâmica ficam nos testes acima.

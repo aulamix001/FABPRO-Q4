@@ -48,3 +48,5 @@ O processamento usa filtros IIR com latência fixa reportada de zero amostras. O
 Use **Pre**, **Post** e **SC** para mostrar os espectros antes do EQ, depois do EQ ou do barramento auxiliar. Você pode mostrar somente o SC, inclusive com limiar automático na dinâmica avançada.
 
 O controle em porcentagem ao lado do ganho de saída ajusta a largura estéreo. **0%** isola Mid, **100%** mantém a imagem de entrada e **200%** isola Side. O controle atua na saída estéreo.
+
+No painel **Advanced Dynamics**, use **Onset** para dar mais peso aos ataques. **0%** mantém o envelope completo. Valores maiores reduzem a influência da sustentação. Para ouvir o efeito como corte de transientes, comece com **Below Range** em 0 dB. A escolha de fonte continua nos controles de sidechain e detecção.
