@@ -1,5 +1,15 @@
 # Relatório de testes
 
+## Integração FABPRO-Q4 1.1
+
+- Linux x64 Release gerou VST3 e Standalone. CTest passou 2/2, Steinberg VST3 Validator aprovou 47/47 e pluginval nível 10 terminou em SUCCESS.
+- O teste do Track Overview registrou uma segunda instância, leu uma curva com mais de +5 dB de ganho, editou a banda pela primeira instância e leu a nova curva com menos de −5 dB. A remoção da segunda instância invalidou a referência.
+- O teste do processador confirmou que Split EQ em ganho unitário recompõe o sinal original com erro de pico abaixo de 10⁻¹² em double. A modulação separada de transientes e sustentação alterou as amostras de saída.
+- Os testes de regressão cobriram 140 configurações de áudio, 120 casos de resposta ao impulso para cortes, os 32 slots, migração de estado de 24 slots, IDs VST3 únicos, sidechain, Relative, Onset e largura estéreo.
+- No Standalone com Xvfb, o fluxo abriu o Track Overview, retornou ao gráfico de uma pista, abriu o EQ Match pelo analisador e exibiu o controle Onset no painel de dinâmica avançada.
+
+## Validações anteriores
+
 Validação da revisão com 32 bandas na instância Codex Linux x86_64, GCC 14.2, JUCE 8.0.4, configuração Release.
 
 | Verificação | Resultado |

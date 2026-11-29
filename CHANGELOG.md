@@ -1,5 +1,10 @@
 # Histórico de alterações
 
+## 1.1.2
+
+- Corrigida a compilação do teste de Split EQ no MSVC.
+- Coeficientes temporais da dinâmica simples e espectral são preparados por bloco, com a mesma resposta do detector.
+
 ## 1.1.1
 
 - A base de código do NX Audio volta a fornecer Track Overview com edição entre instâncias, mascaramento, EQ Match, Split EQ, dinâmica espectral IIR, Spectrum Grab, Freeze, All Pass, MIDI Learn e 38 presets de fábrica.

@@ -918,7 +918,6 @@ ProQ3AudioProcessor::BandDynamicsReading ProQ3AudioProcessor::getBandDynamicsRea
 double ProQ3AudioProcessor::processDynamicEnvelopeSample (const BandParameters& bp,
                                                           BandDynamicState& dynState,
                                                           double detectorInputSample,
-                                                          double sampleRate,
                                                           std::optional<double> detectorRightSample) noexcept
 {
     const auto& c = dynState.detectorBpCoeffs;
@@ -933,21 +932,24 @@ double ProQ3AudioProcessor::processDynamicEnvelopeSample (const BandParameters& 
 
     const auto leftLevel = bandLimitedLevel (detectorInputSample, state.z1L, state.z2L);
     const auto rightLevel = bandLimitedLevel (detectorRightSample.value_or (0.0), state.z1R, state.z2R);
-    return updateDynamicEnvelope (bp, dynState, detectorRightSample ? juce::jmax (leftLevel, rightLevel) : leftLevel,
-                                  sampleRate);
+    return updateDynamicEnvelope (bp, dynState, detectorRightSample ? juce::jmax (leftLevel, rightLevel) : leftLevel);
+}
+
+void ProQ3AudioProcessor::prepareLegacyEnvelope (double frequency, double controlRate,
+                                                    BandDynamicState& state) noexcept
+{
+    // The detector's frequency-dependent time constants only need one calculation per block.
+    const double scale = juce::jlimit (0.35, 2.5, std::sqrt (1000.0 / juce::jmax (20.0, frequency)));
+    state.attackCoeff = std::exp (-1.0 / juce::jmax (1.0, (0.0035 * scale) * controlRate));
+    state.releaseCoeff = std::exp (-1.0 / juce::jmax (1.0, (0.0550 * scale) * controlRate));
+    state.autoReferenceCoeff = std::exp (-1.0 / juce::jmax (1.0, 0.35 * controlRate));
 }
 
 double ProQ3AudioProcessor::updateDynamicEnvelope (const BandParameters& bp, BandDynamicState& dynState,
-                                                    double absSig, double sampleRate) noexcept
+                                                    double absSig) noexcept
 {
-    // Constantes de tempo dependentes da frequência e do programa (Manual Pro-Q 3 p. 13:
-    // "attack, release and knee all depend on the processed audio, the frequency range of the EQ band and the current dynamic range")
-    const double freqScale = juce::jlimit (0.35, 2.5, std::sqrt (1000.0 / juce::jmax (20.0, bp.freqHz)));
-    const double attackSec  = 0.0035 * freqScale;
-    const double releaseSec = 0.0550 * freqScale;
-
-    const double attCoeff = std::exp (-1.0 / juce::jmax (1.0, attackSec * sampleRate));
-    const double relCoeff = std::exp (-1.0 / juce::jmax (1.0, releaseSec * sampleRate));
+    const auto attCoeff = dynState.attackCoeff;
+    const auto relCoeff = dynState.releaseCoeff;
 
     if (absSig > dynState.fastEnvLin)
         dynState.fastEnvLin = attCoeff * dynState.fastEnvLin + (1.0 - attCoeff) * absSig;
@@ -955,7 +957,7 @@ double ProQ3AudioProcessor::updateDynamicEnvelope (const BandParameters& bp, Ban
         dynState.fastEnvLin = relCoeff * dynState.fastEnvLin + (1.0 - relCoeff) * absSig;
 
     // Atualiza referência adaptativa lenta para o modo Auto Threshold (~350 ms)
-    const double slowCoeff = std::exp (-1.0 / juce::jmax (1.0, 0.35 * sampleRate));
+    const auto slowCoeff = dynState.autoReferenceCoeff;
     if (absSig > 1.0e-5)
         dynState.slowAutoRefLin = slowCoeff * dynState.slowAutoRefLin + (1.0 - slowCoeff) * absSig;
 
@@ -1957,8 +1959,11 @@ void ProQ3AudioProcessor::processEqBands (const BandSnapshot& bands, Sample* lef
 
         if (useAdvanced)
             prepareBandDetector (bp, chain.dynState, sr);
-        else
+        else if (! spectralActive && (hasDynamicRange || ! bp.dynAutoThresh))
+        {
             computeBandDetectorCoeffs (bp.freqHz, bp.q, sr, chain.dynState.detectorBpCoeffs);
+            prepareLegacyEnvelope (bp.freqHz, sr, chain.dynState);
+        }
 
         BandDynamicsReading applied;
         if (spectralActive)
@@ -2015,7 +2020,7 @@ void ProQ3AudioProcessor::processEqBands (const BandSnapshot& bands, Sample* lef
                                                                   source (bp.detectorChannel, useExtSc), reference);
                 }
                 else
-                    envelopeGain = processDynamicEnvelopeSample (bp, chain.dynState, detSample, sr, detRight);
+                    envelopeGain = processDynamicEnvelopeSample (bp, chain.dynState, detSample, detRight);
 
                 if ((s & 15) == 0)
                 {
@@ -2434,7 +2439,9 @@ ProQ3AudioProcessor::BandDynamicsReading ProQ3AudioProcessor::processSpectralBan
     for (size_t index = 0; index < regions.size(); ++index)
     {
         const auto& region = regions[index];
-        computeBandDetectorCoeffs (region.freqHz, region.q, rate, states[index].detector.detectorBpCoeffs);
+        auto& detector = states[index].detector;
+        computeBandDetectorCoeffs (region.freqHz, region.q, rate, detector.detectorBpCoeffs);
+        prepareLegacyEnvelope (region.freqHz, rate / stride, detector);
         const auto tiltDb = 3.0 * std::log2 (region.freqHz / 1000.0);
         tilt[index] = parameters.spectralTilt ? juce::Decibels::decibelsToGain (tiltDb) : 1.0;
         std::array<BiquadCoeffs, kMaxCascadedSections> coeffs;
@@ -2482,7 +2489,7 @@ ProQ3AudioProcessor::BandDynamicsReading ProQ3AudioProcessor::processSpectralBan
 
             if (update)
             {
-                const auto gain = updateDynamicEnvelope (regions[index], state.detector, state.detectedPeak * tilt[index], rate / stride);
+                const auto gain = updateDynamicEnvelope (regions[index], state.detector, state.detectedPeak * tilt[index]);
                 state.detectedPeak = 0.0;
                 if (std::abs (gain - state.gainDb) > 0.005 || (gain == 0.0 && state.gainDb != 0.0))
                 {

@@ -356,7 +356,6 @@ public:
     static double processDynamicEnvelopeSample (const BandParameters& bp,
                                                 BandDynamicState& dynState,
                                                 double detectorInputSample,
-                                                double sampleRate,
                                                 std::optional<double> detectorRightSample = std::nullopt) noexcept;
 
     juce::UndoManager undoManager;
@@ -447,7 +446,8 @@ private:
     BandDynamicsReading processSpectralBand (size_t band, BandDspChain&, bool tonalReading,
                                              const BandParameters&, Sample* left, Sample* right,
                                              const Sample* scLeft, const Sample* scRight, int count);
-    static double updateDynamicEnvelope (const BandParameters&, BandDynamicState&, double level, double controlRate) noexcept;
+    static void prepareLegacyEnvelope (double frequency, double controlRate, BandDynamicState&) noexcept;
+    static double updateDynamicEnvelope (const BandParameters&, BandDynamicState&, double level) noexcept;
     static std::array<BandParameters, spectralRegionCount> getSpectralRegions (const BandParameters&, double rate) noexcept;
 
     struct SpectrumCapture

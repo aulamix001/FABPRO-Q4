@@ -118,9 +118,9 @@ void verifyTrackOverview()
 void verifySplitEq()
 {
     using Processor = ProQ3AudioProcessor;
-    constexpr int blockSize = 256;
     const auto measure = [] (Processor::SignalTarget target, float gain)
     {
+        constexpr int blockSize = 256;
         auto processor = std::make_unique<Processor>();
         auto layout = processor->getBusesLayout();
         layout.inputBuses.set (1, juce::AudioChannelSet::disabled());
