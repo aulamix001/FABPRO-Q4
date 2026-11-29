@@ -92,6 +92,13 @@ public:
         double attackMs = 10.0;
         double releaseMs = 100.0;
         double kneeDb = 6.0;
+        int detectorChannel = 0;
+        double relativeMix = 0.0;
+        int relativeChannel = 1;
+        bool relativeSidechain = false;
+        bool relativeFilter = false;
+        double relativeFrequency = 1000.0;
+        double relativeQ = 1.0;
     };
 
     struct BandDynamicState
@@ -102,6 +109,12 @@ public:
         double releaseCoeff = 0.0;
         double autoReferenceCoeff = 0.0;
         bool tracksRms = false;
+        BiquadCoeffs relativeCoeffs;
+        BiquadState relativeState;
+        double relativeEnvelope = 0.0;
+        double relativeAutoLevelDb = 0.0;
+        bool relativeAutoReady = false;
+        bool relativeWasActive = false;
         double fastEnvLin      = 0.0;   // Envelope rápido do sinal detector
         double slowAutoRefLin  = 0.01;  // Referência adaptativa lenta para o modo Auto Threshold
         double smoothedGainModDb = 0.0; // Ganho dinâmico atual (redução < 0 ou expansão > 0) em dB
@@ -112,6 +125,10 @@ public:
             detectorBpState.reset();
             fastEnvLin = 0.0;
             tracksRms = false;
+            relativeState.reset();
+            relativeEnvelope = 0.0;
+            relativeAutoReady = false;
+            relativeWasActive = false;
             slowAutoRefLin = 0.01;
             smoothedGainModDb = 0.0;
             detectorLevelDb = -100.0;
@@ -160,6 +177,7 @@ public:
     // IDs estáveis dos slots APVTS
     static juce::String getBandParamID (int bandIndex, const juce::String& suffix);
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    static juce::StringArray getDetectorChannels();
 
     // Regras de formato do manual Pro-Q 3
     static bool doesShapeSupportGain (int shape) noexcept;
@@ -268,6 +286,13 @@ private:
         const std::atomic<float>* attackMs = nullptr;
         const std::atomic<float>* releaseMs = nullptr;
         const std::atomic<float>* kneeDb = nullptr;
+        const std::atomic<float>* detectorChannel = nullptr;
+        const std::atomic<float>* relativeMix = nullptr;
+        const std::atomic<float>* relativeChannel = nullptr;
+        const std::atomic<float>* relativeSidechain = nullptr;
+        const std::atomic<float>* relativeFilter = nullptr;
+        const std::atomic<float>* relativeFrequency = nullptr;
+        const std::atomic<float>* relativeQ = nullptr;
     };
 
     std::array<BandParameterValues, kMaxBands> bandParameterValues;
@@ -282,7 +307,7 @@ private:
 
     static void prepareBandDetector (const BandParameters&, BandDynamicState&, double sampleRate) noexcept;
     static double processDynamicEnvelopeSample (const BandParameters&, BandDynamicState&,
-                                                double detectorInputSample) noexcept;
+                                                double detectorInputSample, double relativeInputSample) noexcept;
 
     void resetBandDsp (size_t bandIndex) noexcept;
     void updateSoloFilter (double sampleRate) noexcept;

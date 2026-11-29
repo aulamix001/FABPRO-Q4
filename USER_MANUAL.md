@@ -24,6 +24,8 @@ Clique com o botão direito no ponto de uma banda compatível e abra **Advanced 
 - **Attack**, **Release** e **Knee** ajustam a resposta temporal e a transição ao redor do limiar. **RMS** alterna a detecção entre o envelope de amplitude e o envelope de potência.
 - **Monitor detector** envia temporariamente a saída mono do detector aos canais principais. Desative o botão ou feche o painel para voltar a ouvir o EQ.
 
+**Relative mix** mistura o nível absoluto do detector com a diferença em dB entre detector e referência. Em 0%, a referência fica fora da detecção. Em 100%, o ganho responde principalmente à diferença entre os níveis. Escolha o canal de cada caminho em **Detector channel** e **Reference channel**. A referência pode vir da entrada principal ou do sidechain. Marque **Filter reference** para limitar sua frequência e Q.
+
 O painel usa os controles Auto/Manual e SC já existentes na banda. No modo avançado, o sidechain externo também funciona com limiar automático. As sessões anteriores abrem no modo simples e preservam os controles originais.
 
 ## Presets iniciais

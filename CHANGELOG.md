@@ -13,3 +13,4 @@
 - Presets de fábrica passam pelo processador, com setas de navegação funcionais e callback protegido contra fechamento do editor.
 
 - Dinâmica avançada opcional por banda com Above/Below, Peak/RMS, detector de frequência/Q independente, ataque, release, knee e monitoração do detector.
+- Caminho de referência Relative com mistura, filtro opcional e seleção de fonte e canal separada do detector principal.

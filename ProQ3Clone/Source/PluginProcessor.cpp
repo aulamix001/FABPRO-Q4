@@ -7,6 +7,33 @@ namespace
     constexpr int legacyBandCount = 24;
     constexpr double kPi = 3.1415926535897932384626433832795;
 
+    ProQ3AudioProcessor::BiquadCoeffs makeDetectorBandpass (double hz, double q, double sampleRate) noexcept
+    {
+        const auto frequency = juce::jlimit (10.0, 0.495 * sampleRate, hz);
+        const auto detectorQ = juce::jlimit (0.35, 12.0, q * 0.7071067811865475);
+        const auto w0 = 2.0 * kPi * frequency / sampleRate;
+        const auto alpha = std::sin (w0) / (2.0 * detectorQ);
+        const auto invA0 = 1.0 / (1.0 + alpha);
+        return { alpha * invA0, 0.0, -alpha * invA0, -2.0 * std::cos (w0) * invA0, (1.0 - alpha) * invA0 };
+    }
+
+    double filterDetectorSample (const ProQ3AudioProcessor::BiquadCoeffs& c,
+                                 ProQ3AudioProcessor::BiquadState& state, double input) noexcept
+    {
+        const double output = c.b0 * input + state.z1L;
+        state.z1L = c.b1 * input - c.a1 * output + state.z2L;
+        state.z2L = c.b2 * input - c.a2 * output;
+        return output;
+    }
+
+    double updateDetectorEnvelope (double sample, bool rms, double attack, double release, double& history) noexcept
+    {
+        const double level = rms ? sample * sample : std::abs (sample);
+        const auto coefficient = level > history ? attack : release;
+        history = coefficient * history + (1.0 - coefficient) * level;
+        return history > (rms ? 1.0e-12 : 1.0e-6) ? (rms ? 10.0 : 20.0) * std::log10 (history) : -100.0;
+    }
+
     // Número de seções de 2ª ordem em cascata de acordo com o Slope do Pro-Q 3
     // 0: 6 dB/oct, 1: 12 dB/oct, 2: 18, 3: 24, 4: 30, 5: 36, 6: 48, 7: 72, 8: 96, 9: Brickwall
     int getNumSectionsForSlopeIndex (int slopeIndex) noexcept
@@ -58,7 +85,14 @@ ProQ3AudioProcessor::ProQ3AudioProcessor()
             parameter ("dynx_below_ratio"),
             parameter ("dynx_attack"),
             parameter ("dynx_release"),
-            parameter ("dynx_knee")
+            parameter ("dynx_knee"),
+            parameter ("dynx_det_channel"),
+            parameter ("dynx_rel_mix"),
+            parameter ("dynx_rel_channel"),
+            parameter ("dynx_rel_sc"),
+            parameter ("dynx_rel_filter"),
+            parameter ("dynx_rel_freq"),
+            parameter ("dynx_rel_q")
         };
         currentDynamicGainDb[static_cast<size_t> (i)].store (0.0f, std::memory_order_relaxed);
         currentDetectorLevelDb[static_cast<size_t> (i)].store (-100.0f, std::memory_order_relaxed);
@@ -112,6 +146,11 @@ bool ProQ3AudioProcessor::doesShapeSupportQ (int shape, int slopeIndex) noexcept
     if ((shape == kShapeLowCut || shape == kShapeHighCut) && slopeIndex == kSlopeBrickwall)
         return false;
     return true;
+}
+
+juce::StringArray ProQ3AudioProcessor::getDetectorChannels()
+{
+    return { "Follow band", "Stereo", "Left", "Right", "Mid", "Side" };
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout ProQ3AudioProcessor::createParameterLayout()
@@ -363,6 +402,39 @@ juce::AudioProcessorValueTreeState::ParameterLayout ProQ3AudioProcessor::createP
         addControl ("dynx_knee", "Knee", { 0.0f, 24.0f, 0.01f }, 6.0f, "dB");
     }
 
+    const auto channels = getDetectorChannels();
+    for (int i = 0; i < kMaxBands; ++i)
+    {
+        const auto prefix = "Band " + juce::String (i + 1) + " ";
+        const auto addRoute = [&] (const char* suffix, const char* name, int initial)
+        {
+            params.push_back (std::make_unique<juce::AudioParameterChoice> (
+                juce::ParameterID { getBandParamID (i, suffix), 2 }, prefix + name, channels, initial));
+        };
+        const auto addSwitch = [&] (const char* suffix, const char* name)
+        {
+            params.push_back (std::make_unique<juce::AudioParameterBool> (
+                juce::ParameterID { getBandParamID (i, suffix), 2 }, prefix + name, false));
+        };
+        const auto addControl = [&] (const char* suffix, const char* name,
+                                     juce::NormalisableRange<float> range, float initial, const char* unit)
+        {
+            params.push_back (std::make_unique<juce::AudioParameterFloat> (
+                juce::ParameterID { getBandParamID (i, suffix), 2 }, prefix + name, range, initial,
+                juce::AudioParameterFloatAttributes().withLabel (unit)));
+        };
+
+        addRoute ("dynx_det_channel", "Detector Channel", 0);
+        addRoute ("dynx_rel_channel", "Reference Channel", 1);
+        addSwitch ("dynx_rel_sc", "Reference Sidechain");
+        addSwitch ("dynx_rel_filter", "Filter Reference");
+        addControl ("dynx_rel_mix", "Relative Mix", { 0.0f, 100.0f, 0.1f }, 0.0f, "%");
+        auto referenceFrequency = juce::NormalisableRange<float> (20.0f, 30000.0f, 0.1f);
+        referenceFrequency.setSkewForCentre (1000.0f);
+        addControl ("dynx_rel_freq", "Reference Frequency", referenceFrequency, 1000.0f, "Hz");
+        addControl ("dynx_rel_q", "Reference Q", { 0.025f, 40.0f, 0.001f }, 1.0f, "");
+    }
+
     return { params.begin(), params.end() };
 }
 
@@ -467,6 +539,13 @@ ProQ3AudioProcessor::BandParameters ProQ3AudioProcessor::getBandParameters (int 
         bp.attackMs = getVal (values.attackMs, 10.0f);
         bp.releaseMs = getVal (values.releaseMs, 100.0f);
         bp.kneeDb = getVal (values.kneeDb, 6.0f);
+        bp.detectorChannel = static_cast<int> (getVal (values.detectorChannel, 0.0f));
+        bp.relativeMix = getVal (values.relativeMix, 0.0f);
+        bp.relativeChannel = static_cast<int> (getVal (values.relativeChannel, 1.0f));
+        bp.relativeSidechain = getVal (values.relativeSidechain, 0.0f) >= 0.5f;
+        bp.relativeFilter = getVal (values.relativeFilter, 0.0f) >= 0.5f;
+        bp.relativeFrequency = getVal (values.relativeFrequency, 1000.0f);
+        bp.relativeQ = getVal (values.relativeQ, 1.0f);
     }
     return bp;
 }
@@ -475,18 +554,20 @@ void ProQ3AudioProcessor::prepareBandDetector (const BandParameters& bp,
                                                 BandDynamicState& state,
                                                 double sampleRate) noexcept
 {
-    const double f0 = juce::jlimit (10.0, 0.495 * sampleRate, bp.advanced && bp.independentDetector ? bp.detectorHz : bp.freqHz);
-    const double detQ = juce::jlimit (0.35, 12.0, (bp.advanced && bp.independentDetector ? bp.detectorQ : bp.q) * 0.7071067811865475);
-    auto& outCoeffs = state.detectorBpCoeffs;
-    const double w0 = 2.0 * kPi * f0 / sampleRate;
-    const double alpha = std::sin (w0) / (2.0 * detQ);
-    const double invA0 = 1.0 / (1.0 + alpha);
-
-    outCoeffs.b0 =  alpha * invA0;
-    outCoeffs.b1 =  0.0;
-    outCoeffs.b2 = -alpha * invA0;
-    outCoeffs.a1 = (-2.0 * std::cos (w0)) * invA0;
-    outCoeffs.a2 = (1.0 - alpha) * invA0;
+    const bool independent = bp.advanced && bp.independentDetector;
+    state.detectorBpCoeffs = makeDetectorBandpass (independent ? bp.detectorHz : bp.freqHz,
+                                                   independent ? bp.detectorQ : bp.q, sampleRate);
+    const bool relative = bp.advanced && bp.relativeMix > 0.0;
+    if (relative != state.relativeWasActive)
+    {
+        state.relativeState.reset();
+        state.relativeEnvelope = 0.0;
+        state.relativeAutoReady = false;
+        state.relativeWasActive = relative;
+    }
+    if (relative)
+        state.relativeCoeffs = bp.relativeFilter ? makeDetectorBandpass (bp.relativeFrequency, bp.relativeQ, sampleRate)
+                                                 : BiquadCoeffs {};
 
     const double freqScale = juce::jlimit (0.35, 2.5, std::sqrt (1000.0 / juce::jmax (20.0, bp.freqHz)));
     const double attackSec  = bp.advanced ? 0.001 * bp.attackMs : 0.0035 * freqScale;
@@ -500,39 +581,46 @@ void ProQ3AudioProcessor::prepareBandDetector (const BandParameters& bp,
 
 double ProQ3AudioProcessor::processDynamicEnvelopeSample (const BandParameters& bp,
                                                           BandDynamicState& dynState,
-                                                          double detectorInputSample) noexcept
+                                                          double detectorInputSample,
+                                                          double relativeInputSample) noexcept
 {
-    // Filtra o sinal detector pela região de frequência da banda
-    const auto& c = dynState.detectorBpCoeffs;
-    auto& st = dynState.detectorBpState;
-    const double filtered = c.b0 * detectorInputSample + st.z1L;
-    st.z1L = c.b1 * detectorInputSample - c.a1 * filtered + st.z2L;
-    st.z2L = c.b2 * detectorInputSample - c.a2 * filtered;
-
-    const double absSig = std::abs (filtered);
-
+    const double filtered = filterDetectorSample (dynState.detectorBpCoeffs, dynState.detectorBpState,
+                                                   detectorInputSample);
     const auto attCoeff = dynState.attackCoeff;
     const auto relCoeff = dynState.releaseCoeff;
     const bool rms = bp.advanced && bp.rmsDetector;
     if (rms != dynState.tracksRms)
     {
-        dynState.fastEnvLin = rms ? dynState.fastEnvLin * dynState.fastEnvLin
-                                 : std::sqrt (dynState.fastEnvLin);
+        const auto convert = [rms] (double level) { return rms ? level * level : std::sqrt (level); };
+        dynState.fastEnvLin = convert (dynState.fastEnvLin);
+        dynState.relativeEnvelope = convert (dynState.relativeEnvelope);
         dynState.tracksRms = rms;
     }
-    const double level = rms ? filtered * filtered : absSig;
-    const auto envelopeCoeff = level > dynState.fastEnvLin ? attCoeff : relCoeff;
-    dynState.fastEnvLin = envelopeCoeff * dynState.fastEnvLin + (1.0 - envelopeCoeff) * level;
 
-    // Atualiza referência adaptativa lenta para o modo Auto Threshold (~350 ms)
+    const double detectorDb = updateDetectorEnvelope (filtered, rms, attCoeff, relCoeff, dynState.fastEnvLin);
     const double slowCoeff = dynState.autoReferenceCoeff;
-    if (absSig > 1.0e-5)
-        dynState.slowAutoRefLin = slowCoeff * dynState.slowAutoRefLin + (1.0 - slowCoeff) * absSig;
+    const double absolute = std::abs (filtered);
+    if (absolute > 1.0e-5)
+        dynState.slowAutoRefLin = slowCoeff * dynState.slowAutoRefLin + (1.0 - slowCoeff) * absolute;
 
-    const double floor = rms ? 1.0e-12 : 1.0e-6;
-    const double envDb = dynState.fastEnvLin > floor
-                            ? (rms ? 10.0 : 20.0) * std::log10 (dynState.fastEnvLin)
-                            : -100.0;
+    double envDb = detectorDb;
+    if (dynState.relativeWasActive)
+    {
+        const double reference = filterDetectorSample (dynState.relativeCoeffs, dynState.relativeState,
+                                                        relativeInputSample);
+        const double referenceDb = updateDetectorEnvelope (reference, rms, attCoeff, relCoeff,
+                                                           dynState.relativeEnvelope);
+        // Fade out normalization near digital silence and bound its boost when the reference is absent.
+        const double audibility = juce::jlimit (0.0, 1.0, (detectorDb + 90.0) / 20.0);
+        envDb -= audibility * (bp.relativeMix * 0.01) * juce::jmax (-60.0, referenceDb);
+        if (audibility > 0.0)
+        {
+            dynState.relativeAutoLevelDb = dynState.relativeAutoReady
+                                         ? slowCoeff * dynState.relativeAutoLevelDb + (1.0 - slowCoeff) * envDb
+                                         : envDb;
+            dynState.relativeAutoReady = true;
+        }
+    }
     dynState.detectorLevelDb = envDb;
 
     // Se a forma não suporta dinâmica (ex: Flat Tilt, Low/High Cut, Notch, Band Pass),
@@ -555,7 +643,9 @@ double ProQ3AudioProcessor::processDynamicEnvelopeSample (const BandParameters& 
         const double autoRefDb = (dynState.slowAutoRefLin > 1.0e-5)
                                     ? (20.0 * std::log10 (dynState.slowAutoRefLin))
                                     : -48.0;
-        effectiveThreshDb = juce::jlimit (-54.0, -3.0, autoRefDb - 4.5);
+        effectiveThreshDb = dynState.relativeWasActive && dynState.relativeAutoReady
+                          ? juce::jlimit (-54.0, 48.0, dynState.relativeAutoLevelDb - 4.5)
+                          : juce::jlimit (-54.0, -3.0, autoRefDb - 4.5);
     }
 
     const double overDb = envDb - effectiveThreshDb;
@@ -1148,20 +1238,21 @@ void ProQ3AudioProcessor::processAudio (juce::AudioBuffer<Sample>& buffer)
     if (resetState)
         soloBandPassState.reset();
 
-    const auto detectorInput = [=] (const BandParameters& bp, bool useExternal, int sample)
+    const auto detectorInput = [=] (const BandParameters& bp, int channel, bool useExternal, int sample)
     {
-        if (useExternal)
-            return 0.5 * (static_cast<double> (scLeft[sample]) + static_cast<double> (scRight[sample]));
-
-        const double left = static_cast<double> (leftChannel[sample]);
-        if (rightChannel == nullptr || bp.stereoMode == 1)
+        const int route = channel > 0 ? channel - 1 : (useExternal ? 0 : bp.stereoMode);
+        const double left = static_cast<double> (useExternal ? scLeft[sample] : leftChannel[sample]);
+        const auto* rightSource = useExternal ? scRight : rightChannel;
+        if (rightSource == nullptr)
+            return channel > 0 && route == 4 ? 0.0 : left;
+        if (route == 1)
             return left;
 
-        const double right = static_cast<double> (rightChannel[sample]);
-        if (bp.stereoMode == 2)
+        const double right = static_cast<double> (rightSource[sample]);
+        if (route == 2)
             return right;
 
-        return 0.5 * (left + (bp.stereoMode == 4 ? -right : right));
+        return 0.5 * (left + (route == 4 ? -right : right));
     };
 
     const int auditionBand = detectorAuditionBand.load (std::memory_order_relaxed);
@@ -1184,10 +1275,9 @@ void ProQ3AudioProcessor::processAudio (juce::AudioBuffer<Sample>& buffer)
         const bool external = auditionParameters.dynExtSidechain && scLeft != nullptr;
         for (int sample = 0; sample < numSamples; ++sample)
         {
-            const double input = detectorInput (auditionParameters, external, sample);
-            const double filtered = coeffs.b0 * input + filterState.z1L;
-            filterState.z1L = coeffs.b1 * input - coeffs.a1 * filtered + filterState.z2L;
-            filterState.z2L = coeffs.b2 * input - coeffs.a2 * filtered;
+            const double input = detectorInput (auditionParameters, auditionParameters.detectorChannel,
+                                                external, sample);
+            const double filtered = filterDetectorSample (coeffs, filterState, input);
             leftChannel[sample] = static_cast<Sample> (filtered);
             if (rightChannel != nullptr)
                 rightChannel[sample] = static_cast<Sample> (filtered);
@@ -1249,10 +1339,14 @@ void ProQ3AudioProcessor::processAudio (juce::AudioBuffer<Sample>& buffer)
                     // Legacy mode ties external sidechain to manual threshold.
                     const bool useExtSc = (bp.advanced || ! bp.dynAutoThresh) && bp.dynExtSidechain && (scLeft != nullptr);
 
+                    const bool relativeExternal = bp.relativeSidechain && scLeft != nullptr;
+
                     for (int s = 0; s < numSamples; ++s)
                     {
+                        const double reference = chain.dynState.relativeWasActive
+                            ? detectorInput (bp, bp.relativeChannel, relativeExternal, s) : 0.0;
                         lastModDb = processDynamicEnvelopeSample (bp, chain.dynState,
-                                                                 detectorInput (bp, useExtSc, s));
+                            detectorInput (bp, bp.detectorChannel, useExtSc, s), reference);
 
                         // Atualiza coeficientes do filtro a cada 16 amostras para transições dinâmicas livres de zipper noise
                         if ((s & 15) == 0)

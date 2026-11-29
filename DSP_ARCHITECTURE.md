@@ -22,4 +22,4 @@ Os parâmetros `dynx_*` são adicionados depois dos parâmetros existentes. A re
 
 A lei avançada usa a distância assinada entre o envelope filtrado e o limiar. Cada região aplica sua proporção e limita o resultado à faixa, com knee quadrático opcional. O detector Peak acompanha a amplitude retificada e o RMS acompanha a potência. A monitoração usa um estado de filtro dedicado para ouvir a fonte filtrada e nunca é serializada no estado do plugin.
 
-O manual Kirchhoff‑EQ 1.7.1, capítulo 6, documenta as funções Above/Below e Detect/Relative. A implementação atual cobre as duas regiões e o caminho Detect; a mixagem com o envelope Relative ainda está pendente.
+O manual Kirchhoff‑EQ 1.7.1, capítulo 6, documenta as funções Above/Below e Detect/Relative. O projeto usa um envelope de referência separado, com seleção de fonte, canal e passa-banda opcional. A mistura em dB é `nível Detect − mix × nível Reference` em sinais úteis. Um piso de −60 dB na referência limita a normalização. A influência da referência cai perto do silêncio digital. O limiar automático segue o nível combinado quando Relative está ativo. A configuração em 0% preserva o detector absoluto.

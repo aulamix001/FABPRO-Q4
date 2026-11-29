@@ -210,7 +210,7 @@ void verifyAdvancedDynamics()
     constexpr int blockSize = 96;
     juce::AudioBuffer<double> buffer (4, blockSize);
     juce::MidiBuffer midi;
-    const auto measure = [&] (double sidechainHz)
+    const auto measure = [&] (double sidechainHz, double leftAmplitude = 0.75, double rightAmplitude = 0.75)
     {
         processor->prepareToPlay (sampleRate, blockSize);
         double inputPower = 0.0;
@@ -221,11 +221,11 @@ void verifyAdvancedDynamics()
             {
                 const double phase = juce::MathConstants<double>::twoPi * (block * blockSize + sample) / sampleRate;
                 const double main = 0.1 * std::sin (1000.0 * phase);
-                const double sidechain = 0.75 * std::sin (sidechainHz * phase);
+                const double sidechainTone = std::sin (sidechainHz * phase);
                 buffer.setSample (0, sample, main);
                 buffer.setSample (1, sample, main);
-                buffer.setSample (2, sample, sidechain);
-                buffer.setSample (3, sample, sidechain);
+                buffer.setSample (2, sample, leftAmplitude * sidechainTone);
+                buffer.setSample (3, sample, rightAmplitude * sidechainTone);
                 if (block >= 450)
                     inputPower += main * main;
             }
@@ -254,6 +254,25 @@ void verifyAdvancedDynamics()
     require (inBandAudition - measure (1000.0) > 30.0, "Detector audition was not frequency selective");
     processor->setDetectorAuditionBand (-1);
     require (std::abs (measure (1000.0)) < 0.1, "Disabling audition did not restore the main signal");
+
+    setBand ("dyn_enabled", 1.0f);
+    setBand ("dynx_above_ratio", 100.0f);
+    setBand ("dynx_rms", 0.0f);
+    setBand ("dynx_det_channel", 2.0f); // Left
+    require (std::abs (measure (6000.0, 0.02, 0.75) - 4.0) < 0.1,
+             "Detector ignored its Left channel routing");
+    setBand ("dynx_rel_mix", 100.0f);
+    require (std::abs (measure (6000.0, 0.02, 0.75) + 5.0) < 0.1,
+             "Relative mode did not use the main-input reference");
+    setBand ("dynx_rel_sc", 1.0f);
+    setBand ("dynx_rel_channel", 3.0f); // Right
+    require (std::abs (measure (6000.0, 0.02, 0.75) - 4.0) < 0.1,
+             "Relative mode ignored its independent Right sidechain reference");
+    setBand ("dynx_rel_filter", 1.0f);
+    setBand ("dynx_rel_freq", 1000.0f);
+    setBand ("dynx_rel_q", 18.0f);
+    require (std::abs (measure (6000.0, 0.02, 0.75) + 5.0) < 0.1,
+             "Reference filtering did not reject the 6 kHz sidechain tone");
     processor->releaseResources();
 }
 
@@ -287,11 +306,14 @@ void verifyExtendedSlotsAndLegacyState()
                                                ProQ3AudioProcessor::kShapeBell) == -1,
              "Allocator accepted a band past the last slot");
     setParameter (*processor, "band01_dynx_enabled", 1.0f);
+    setParameter (*processor, "band01_dynx_rel_mix", 75.0f);
     juce::MemoryBlock extendedBinary;
     processor->getStateInformation (extendedBinary);
 
     processor->setStateInformation (legacyBinary.getData(), static_cast<int> (legacyBinary.getSize()));
     require (! processor->getBandParameters (0).advanced, "Legacy state inherited advanced mode");
+    require (*processor->apvts.getRawParameterValue ("band01_dynx_rel_mix") < 0.001f,
+             "Legacy state inherited relative mix");
     require (std::abs (processor->getBandParameters (23).gainDb - 2.5) < 0.001,
              "Legacy band gain was not restored");
     for (int band = 24; band < 32; ++band)
@@ -300,6 +322,8 @@ void verifyExtendedSlotsAndLegacyState()
 
     processor->setStateInformation (extendedBinary.getData(), static_cast<int> (extendedBinary.getSize()));
     require (processor->getBandParameters (0).advanced, "State lost advanced mode");
+    require (std::abs (processor->getBandParameters (0).relativeMix - 75.0) < 0.001,
+             "State lost relative mix");
     require (processor->getBandParameters (31).used, "Extended state lost slot 32");
     require (std::abs (processor->getBandParameters (31).gainDb - 1.0) < 0.001,
              "Extended state lost slot 32 gain");

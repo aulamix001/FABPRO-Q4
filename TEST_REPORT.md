@@ -20,3 +20,9 @@ Os resultados Linux ainda não cobrem a matriz profissional completa de fase, re
 - VST3 e Standalone recompilados em Release no Linux. CTest manteve as duas suítes aprovadas, incluindo restauração de estado legado e a matriz de 140 combinações.
 - No processador real, um sidechain a 6 kHz ativou corte de −5 dB na banda em 1 kHz, enquanto o tom de sidechain fora da região provocou +4 dB no ramo Below. Também passaram os casos de proporção zero, RMS, bypass dinâmico e retorno do monitor ao sinal principal.
 - O Steinberg Validator passou 47/47 e o pluginval nível 10 com testes gráficos terminou em SUCCESS. No Standalone em Xvfb, a navegação abriu o painel pelo menu da banda, localizou os controles e acionou o monitor e o botão Close.
+
+## Referência Relative
+
+- VST3 e Standalone recompilados em Release no Linux. CTest passou novamente, incluindo o round-trip da mistura Relative e a abertura de sessões anteriores com a mistura em 0%.
+- O teste do processador real separou o canal esquerdo de detecção do canal direito de referência. Alternar a referência da entrada principal para o sidechain mudou a resposta medida de −5 dB para +4 dB. O passa-banda da referência rejeitou o tom de 6 kHz e voltou a produzir −5 dB.
+- O Steinberg Validator aprovou 47/47. O pluginval nível 10 com testes gráficos concluiu em SUCCESS. O teste do Standalone localizou os controles de referência no painel, acionou a monitoração e fechou a janela do painel.

@@ -8,6 +8,6 @@
 
 ## Integração de recursos do Kirchhoff‑EQ
 
-A primeira etapa de dinâmica avançada implementa Above/Below, detector com frequência e Q separados, Peak/RMS, ataque, release, knee e monitoração. O modo simples continua sendo o padrão para sessões antigas.
+A primeira etapa de dinâmica avançada implementa Above/Below, detector com frequência e Q separados, Peak/RMS, ataque, release, knee, monitoração e caminho Relative com fonte e canal independentes. O modo simples continua sendo o padrão para sessões antigas.
 
-Permanecem pendentes o envelope Relative com fonte e canal próprios, o modo de detecção de transientes, lookahead, as famílias originais de curvas analógicas, os modos FIR e misto, oversampling com benefício medido e as opções de análise e fluxo de trabalho documentadas nos capítulos 3, 4 e 7 do manual.
+Permanecem pendentes o modo de detecção de transientes, lookahead, as famílias originais de curvas analógicas, os modos FIR e misto, oversampling com benefício medido e as opções de análise e fluxo de trabalho documentadas nos capítulos 3, 4 e 7 do manual.

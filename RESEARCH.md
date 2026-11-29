@@ -8,3 +8,7 @@
 | [Tracktion pluginval 1.0.4](https://github.com/Tracktion/pluginval/releases/tag/v1.0.4) | Segundo validador de integração, complementar ao teste matemático da suíte de aceitação. |
 
 O acesso direto à documentação do [FabFilter Pro-Q](https://www.fabfilter.com/help/pro-q), ao [Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/), aos [textos de Julius O. Smith](https://ccrma.stanford.edu/~jos/filters/) e ao [livro de Vadim Zavalishin](https://www.native-instruments.com/fileadmin/ni_media/downloads/pdf/VAFilterDesign_2.1.0.pdf) recebeu HTTP 403 do proxy durante esta rodada. A escolha de bibliotecas DSP adicionais e a revisão bibliográfica para equalização espectral ainda estão pendentes. Nenhum comportamento dos plugins comerciais foi observado diretamente em DAW nesta etapa.
+
+## Detect e Relative
+
+O capítulo 6 do manual TBTECH 1.7.1, pp. 25–26, descreve as regiões Above/Below e os caminhos Detect/Relative com escolha separada de faixa, fonte e canal. O FABPRO-Q4 usa uma lei própria de modulação. A combinação em dB, os limites perto do silêncio e o seguimento do limiar automático estão documentados em DSP_ARCHITECTURE.md. A comparação é funcional e usa sinais sintéticos no FABPRO-Q4.

@@ -580,6 +580,18 @@ namespace
             addAndMakeVisible (independent);
             addAndMakeVisible (rms);
             addAndMakeVisible (audition);
+            addAndMakeVisible (filterReference);
+            addAndMakeVisible (referenceSidechain);
+            addAndMakeVisible (detectorChannel);
+            addAndMakeVisible (referenceChannel);
+            detectorChannel.addItemList (ProQ3AudioProcessor::getDetectorChannels(), 1);
+            referenceChannel.addItemList (ProQ3AudioProcessor::getDetectorChannels(), 1);
+            detectorChannel.setTitle ("Detector channel");
+            referenceChannel.setTitle ("Reference channel");
+            detectorChannelLabel.setText ("Detector channel", juce::dontSendNotification);
+            referenceChannelLabel.setText ("Reference channel", juce::dontSendNotification);
+            addAndMakeVisible (detectorChannelLabel);
+            addAndMakeVisible (referenceChannelLabel);
             audition.onClick = [this, band]
             {
                 processor.setDetectorAuditionBand (audition.getToggleState() ? band : -1);
@@ -587,8 +599,12 @@ namespace
             advancedAttachment = std::make_unique<ButtonAttachment> (state, id ("dynx_enabled"), enabled);
             detectorAttachment = std::make_unique<ButtonAttachment> (state, id ("dynx_det_free"), independent);
             rmsAttachment = std::make_unique<ButtonAttachment> (state, id ("dynx_rms"), rms);
+            referenceFilterAttachment = std::make_unique<ButtonAttachment> (state, id ("dynx_rel_filter"), filterReference);
+            referenceSidechainAttachment = std::make_unique<ButtonAttachment> (state, id ("dynx_rel_sc"), referenceSidechain);
+            detectRouteAttachment = std::make_unique<ComboAttachment> (state, id ("dynx_det_channel"), detectorChannel);
+            refRouteAttachment = std::make_unique<ComboAttachment> (state, id ("dynx_rel_channel"), referenceChannel);
 
-            constexpr std::array<std::array<const char*, 3>, 9> controls {{
+            constexpr std::array<std::array<const char*, 3>, 12> controls {{
                 {{ "Detector frequency", "dynx_det_freq", " Hz" }},
                 {{ "Detector Q", "dynx_det_q", "" }},
                 {{ "Above range", "dynx_above_range", " dB" }},
@@ -597,7 +613,10 @@ namespace
                 {{ "Below ratio", "dynx_below_ratio", "%" }},
                 {{ "Attack", "dynx_attack", " ms" }},
                 {{ "Release", "dynx_release", " ms" }},
-                {{ "Knee", "dynx_knee", " dB" }}
+                {{ "Knee", "dynx_knee", " dB" }},
+                {{ "Relative mix", "dynx_rel_mix", "%" }},
+                {{ "Reference frequency", "dynx_rel_freq", " Hz" }},
+                {{ "Reference Q", "dynx_rel_q", "" }}
             }};
             for (size_t i = 0; i < controls.size(); ++i)
             {
@@ -610,7 +629,7 @@ namespace
                 addAndMakeVisible (sliders[i]);
                 attachments[i] = std::make_unique<SliderAttachment> (state, id (controls[i][1]), sliders[i]);
             }
-            setSize (430, 391);
+            setSize (738, 391);
         }
 
         ~AdvancedDynamicsPanel() override
@@ -632,22 +651,35 @@ namespace
             auto header = area.removeFromTop (28);
             closeButton.setBounds (header.removeFromRight (62));
             title.setBounds (header);
-            auto switches = area.removeFromTop (28);
+            auto controls = area.removeFromLeft (397);
+            auto reference = area.withTrimmedLeft (18);
+            auto switches = controls.removeFromTop (28);
             enabled.setBounds (switches.removeFromLeft (135));
             independent.setBounds (switches.removeFromLeft (177));
             rms.setBounds (switches);
+
             for (size_t i = 0; i < sliders.size(); ++i)
             {
-                auto row = area.removeFromTop (30);
-                labels[i].setBounds (row.removeFromLeft (140));
+                auto& column = i < 9 ? controls : reference;
+                auto row = column.removeFromTop (30);
+                labels[i].setBounds (row.removeFromLeft (i < 9 ? 140 : 126));
                 sliders[i].setBounds (row);
             }
-            audition.setBounds (area.removeFromTop (28));
+            audition.setBounds (controls.removeFromTop (28));
+            auto detectorRow = reference.removeFromTop (30);
+            detectorChannelLabel.setBounds (detectorRow.removeFromLeft (126));
+            detectorChannel.setBounds (detectorRow.reduced (0, 3));
+            auto referenceRow = reference.removeFromTop (30);
+            referenceChannelLabel.setBounds (referenceRow.removeFromLeft (126));
+            referenceChannel.setBounds (referenceRow.reduced (0, 3));
+            referenceSidechain.setBounds (reference.removeFromTop (28));
+            filterReference.setBounds (reference.removeFromTop (28));
         }
 
     private:
         using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
         using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
+        using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
         ProQ3AudioProcessor& processor;
         juce::Label title;
         juce::TextButton closeButton { "Close" };
@@ -655,10 +687,16 @@ namespace
         juce::ToggleButton independent { "Independent detector" };
         juce::ToggleButton rms { "RMS" };
         juce::ToggleButton audition { "Monitor detector" };
-        std::array<juce::Label, 9> labels;
-        std::array<juce::Slider, 9> sliders;
-        std::array<std::unique_ptr<SliderAttachment>, 9> attachments;
+        juce::ToggleButton referenceSidechain { "Reference from sidechain" };
+        juce::ToggleButton filterReference { "Filter reference" };
+        juce::ComboBox detectorChannel, referenceChannel;
+        juce::Label detectorChannelLabel, referenceChannelLabel;
+        std::array<juce::Label, 12> labels;
+        std::array<juce::Slider, 12> sliders;
+        std::array<std::unique_ptr<SliderAttachment>, 12> attachments;
         std::unique_ptr<ButtonAttachment> advancedAttachment, detectorAttachment, rmsAttachment;
+        std::unique_ptr<ButtonAttachment> referenceFilterAttachment, referenceSidechainAttachment;
+        std::unique_ptr<ComboAttachment> detectRouteAttachment, refRouteAttachment;
     };
 
     constexpr std::array<const char*, static_cast<size_t> (ProQ3AudioProcessor::FactoryPreset::count)> factoryPresetNames {
