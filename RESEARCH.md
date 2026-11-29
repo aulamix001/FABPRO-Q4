@@ -1,0 +1,10 @@
+# Pesquisa técnica
+
+| Fonte | Consulta e consequência |
+| --- | --- |
+| TBTECH Kirchhoff-EQ User Manual 1.7.1, anexo, pp. 8–11 e 25–31 | Documenta modos de fase com compromissos de latência e pré-ringing, controles acima e abaixo do limiar e frequência de detecção separada. São requisitos de comportamento para projetos futuros. O manual também descreve precisão de 117 bits. O projeto atual não tem medição que justifique adotá-la. |
+| [JUCE 8.0.4](https://github.com/juce-framework/JUCE/tree/8.0.4), `juce_AudioProcessor.h` e `juce_audio_plugin_client_VST3.cpp` | O wrapper expõe 64 bits ao host quando o processador anuncia suporte e implementa a sobrecarga de buffer double. Conferido no checkout em uso. |
+| [Steinberg VST3 SDK 3.7.12](https://github.com/steinbergmedia/vst3sdk/tree/v3.7.12_build_20), `pluginterfaces/vst/ivstaudioprocessor.h` | O host negocia o formato de amostra com `canProcessSampleSize` e prepara o layout e a precisão antes de processar. Usado para definir o teste com o Validator oficial. |
+| [Tracktion pluginval 1.0.4](https://github.com/Tracktion/pluginval/releases/tag/v1.0.4) | Segundo validador de integração, complementar ao teste matemático da suíte de aceitação. |
+
+O acesso direto à documentação do [FabFilter Pro-Q](https://www.fabfilter.com/help/pro-q), ao [Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/), aos [textos de Julius O. Smith](https://ccrma.stanford.edu/~jos/filters/) e ao [livro de Vadim Zavalishin](https://www.native-instruments.com/fileadmin/ni_media/downloads/pdf/VAFilterDesign_2.1.0.pdf) recebeu HTTP 403 do proxy durante esta rodada. A escolha de bibliotecas DSP adicionais e a revisão bibliográfica para equalização espectral ainda estão pendentes. Nenhum comportamento dos plugins comerciais foi observado diretamente em DAW nesta etapa.

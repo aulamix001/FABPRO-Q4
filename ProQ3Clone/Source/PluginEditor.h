@@ -215,7 +215,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> stereoModeAttachment;
 
     // Bottom Bar
-    juce::ComboBox     processingModeBox;
+    juce::Label        processingModeLabel;
     juce::ToggleButton analyzerToggleButton { "Analyzer" };
     juce::ToggleButton pianoToggleButton    { "Piano" };
     juce::TextButton   range12Button        { "12 dB" };
@@ -224,7 +224,6 @@ private:
     juce::Slider       outputGainSlider;
     juce::ToggleButton globalBypassButton   { "Bypass" };
 
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> processingModeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>   analyzerPostAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>   pianoDisplayAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> displayRangeAttachment;

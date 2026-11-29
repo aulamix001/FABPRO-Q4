@@ -1,0 +1,79 @@
+name: Build and validate Windows x64 VST3
+
+on:
+  push:
+    branches: [ main, master, downloads ]
+    tags:
+      - 'v*.*.*'
+  pull_request:
+    branches: [ main, master, downloads ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-validate:
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: ProQ3Clone
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Clone JUCE 8.0.4
+        run: |
+          git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git "$env:GITHUB_WORKSPACE/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $head = git -C "$env:GITHUB_WORKSPACE/JUCE" rev-parse HEAD
+          if ($head -ne '51d11a2be6d5c97ccf12b4e5e827006e19f0555a') {
+            throw "Unexpected JUCE 8.0.4 commit"
+          }
+
+      - name: Configure and build Release x64
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_DIR=$env:GITHUB_WORKSPACE/JUCE" -DBUILD_TESTING=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel 3
+
+      - name: Run acceptance and processor tests
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+      - name: Validate the VST3 with pluginval
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip" -OutFile pluginval.zip
+          Expand-Archive -Path pluginval.zip -DestinationPath pluginval_bin
+          $validator = Get-ChildItem pluginval_bin -Filter pluginval.exe -File -Recurse | Select-Object -First 1
+          if (-not $validator) { throw "pluginval.exe missing from archive" }
+          & $validator.FullName --strictness-level 10 --validate-in-process --skip-gui-tests "build/ProQ3Clone_artefacts/Release/VST3/FABPRO-Q4.vst3"
+
+      - name: Package Release ZIP
+        run: |
+          New-Item -ItemType Directory -Force -Path release_pkg
+          Copy-Item -Recurse "build/ProQ3Clone_artefacts/Release/VST3/FABPRO-Q4.vst3" release_pkg/
+          Copy-Item "build/ProQ3Clone_artefacts/Release/Standalone/FABPRO-Q4.exe" release_pkg/
+          Compress-Archive -Path "release_pkg/*" -DestinationPath FABPRO-Q4-Win64-Release.zip
+
+      - name: Upload Windows Release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FABPRO-Q4-Win64-Release
+          path: ProQ3Clone/FABPRO-Q4-Win64-Release.zip
+          if-no-files-found: error
+
+  publish-tag:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-and-validate
+    permissions:
+      contents: write
+    runs-on: windows-2022
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FABPRO-Q4-Win64-Release
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: FABPRO-Q4-Win64-Release.zip
+          generate_release_notes: true

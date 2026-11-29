@@ -813,10 +813,8 @@ ProQ3AudioProcessorEditor::ProQ3AudioProcessorEditor (ProQ3AudioProcessor& p)
     };
 
     //---- Bottom Bar Controls ----
-    addAndMakeVisible (processingModeBox);
-    processingModeBox.addItemList ({ "Zero Latency", "Natural Phase", "Linear Phase" }, 1);
-    processingModeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
-        audioProcessor.apvts, "processing_mode", processingModeBox);
+    addAndMakeVisible (processingModeLabel);
+    processingModeLabel.setText ("Zero Latency", juce::dontSendNotification);
 
     addAndMakeVisible (analyzerToggleButton);
     analyzerPostAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
@@ -2422,7 +2420,7 @@ void ProQ3AudioProcessorEditor::resized()
     const int by = bottomBarBounds.getY() + 6;
     const int bh = 24;
 
-    processingModeBox.setBounds    (12,  by, 128, bh);
+    processingModeLabel.setBounds    (12,  by, 128, bh);
     analyzerToggleButton.setBounds (148, by, 86,  bh);
     pianoToggleButton.setBounds    (242, by, 72,  bh);
 

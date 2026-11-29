@@ -116,7 +116,9 @@ public:
 
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
 
+    bool supportsDoublePrecisionProcessing() const override { return true; }
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlock (juce::AudioBuffer<double>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override;
@@ -243,7 +245,11 @@ private:
 
     std::array<BandParameterValues, kMaxBands> bandParameterValues;
 
-    void updateAllFilterCoefficients() noexcept;
+    template <typename Sample>
+    void processAudio (juce::AudioBuffer<Sample>& buffer);
+
+    void resetBandDsp (size_t bandIndex) noexcept;
+    void updateSoloFilter (double sampleRate) noexcept;
 
     struct SingleChannelFftFifo
     {
@@ -257,7 +263,7 @@ private:
             fifo[static_cast<size_t> (fifoIndex++)] = s;
             if (fifoIndex >= kFftSize)
             {
-                if (! nextBlockReady.load (std::memory_order_relaxed))
+                if (! nextBlockReady.load (std::memory_order_acquire))
                 {
                     std::copy (fifo.begin(), fifo.end(), fftWorkspace.begin());
                     nextBlockReady.store (true, std::memory_order_release);
@@ -274,6 +280,8 @@ private:
     juce::dsp::WindowingFunction<float> hannWindow { static_cast<size_t> (kFftSize), juce::dsp::WindowingFunction<float>::hann };
 
     std::array<BandDspChain, kMaxBands> dspBands;
+    std::array<std::atomic<bool>, kMaxBands> bandResetPending {};
+    std::atomic<bool> stateResetPending { false };
     std::array<std::atomic<float>, kMaxBands> currentDynamicGainDb {};
     std::array<std::atomic<float>, kMaxBands> currentDetectorLevelDb {};
 

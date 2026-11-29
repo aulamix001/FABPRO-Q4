@@ -64,3 +64,22 @@ target_link_libraries(ProQ3Clone
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(fabpro_acceptance Tests/test_proq3_acceptance.cpp)
+    # The original acceptance suite uses assert, including in Release.
+    if(MSVC)
+        target_compile_options(fabpro_acceptance PRIVATE /UNDEBUG)
+    else()
+        target_compile_options(fabpro_acceptance PRIVATE -UNDEBUG)
+    endif()
+    add_test(NAME dsp_model_acceptance COMMAND fabpro_acceptance)
+
+    add_executable(fabpro_processor_tests Tests/test_processor.cpp)
+    target_link_libraries(fabpro_processor_tests PRIVATE ProQ3Clone)
+    target_include_directories(fabpro_processor_tests PRIVATE
+        Source
+        "$<TARGET_PROPERTY:ProQ3Clone,INCLUDE_DIRECTORIES>")
+    add_test(NAME processor_integration COMMAND fabpro_processor_tests)
+endif()

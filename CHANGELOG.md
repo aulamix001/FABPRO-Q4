@@ -1,0 +1,10 @@
+# Histórico de alterações
+
+## Trabalho em andamento
+
+- Fonte original extraído do pacote e registrado em Git para permitir diffs e builds de CI.
+- Entrada VST3 em 32 e 64 bits pelo mesmo caminho DSP sem estreitar amostras double.
+- Preparação de estado para exclusão de bandas, restauração de sessão e A/B transferida para o início do bloco de áudio.
+- Correção da sincronização do buffer de FFT e redução de recálculo no solo.
+- Indicação de Zero Latency na interface para refletir o modo de processamento disponível.
+- CTest com suíte original e testes do processador real. Workflow Windows x64 movido para a raiz reconhecida pelo GitHub Actions.

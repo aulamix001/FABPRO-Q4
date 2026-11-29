@@ -53,7 +53,6 @@ ProQ3AudioProcessor::ProQ3AudioProcessor()
 
     stateA = apvts.copyState();
     stateB = apvts.copyState();
-    updateAllFilterCoefficients();
 }
 
 ProQ3AudioProcessor::~ProQ3AudioProcessor() = default;
@@ -323,17 +322,21 @@ void ProQ3AudioProcessor::prepareToPlay (double sampleRate, int /*samplesPerBloc
 {
     currentSampleRate.store (sampleRate > 0.0 ? sampleRate : 44100.0, std::memory_order_relaxed);
 
-    for (int i = 0; i < kMaxBands; ++i)
-    {
-        auto& band = dspBands[static_cast<size_t> (i)];
-        for (auto& st : band.states)
-            st.reset();
-        band.dynState.reset();
-        currentDynamicGainDb[static_cast<size_t> (i)].store (0.0f, std::memory_order_relaxed);
-        currentDetectorLevelDb[static_cast<size_t> (i)].store (-100.0f, std::memory_order_relaxed);
-    }
+    for (size_t i = 0; i < dspBands.size(); ++i)
+        resetBandDsp (i);
+
     soloBandPassState.reset();
-    updateAllFilterCoefficients();
+}
+
+void ProQ3AudioProcessor::resetBandDsp (size_t bandIndex) noexcept
+{
+    auto& band = dspBands[bandIndex];
+    for (auto& state : band.states)
+        state.reset();
+
+    band.dynState.reset();
+    currentDynamicGainDb[bandIndex].store (0.0f, std::memory_order_relaxed);
+    currentDetectorLevelDb[bandIndex].store (-100.0f, std::memory_order_relaxed);
 }
 
 void ProQ3AudioProcessor::releaseResources() {}
@@ -742,36 +745,19 @@ void ProQ3AudioProcessor::computeFilterCascadeCoeffs (const BandParameters& para
         outCoeffs[static_cast<size_t> (s)] = section;
 }
 
-void ProQ3AudioProcessor::updateAllFilterCoefficients() noexcept
+void ProQ3AudioProcessor::updateSoloFilter (double sr) noexcept
 {
-    const double sr = currentSampleRate.load (std::memory_order_relaxed);
-    const double gainScale = static_cast<double> (apvts.getRawParameterValue ("global_gain_scale")->load (std::memory_order_relaxed)) * 0.01;
+    const double f0 = juce::jlimit (10.0, 0.495 * sr, static_cast<double> (soloFrequencyHz.load (std::memory_order_relaxed)));
+    const double q  = juce::jlimit (0.1, 40.0, static_cast<double> (soloBandwidthQ.load (std::memory_order_relaxed)));
+    const double w0 = 2.0 * kPi * f0 / sr;
+    const double alpha = std::sin (w0) / (2.0 * q);
+    const double invA0 = 1.0 / (1.0 + alpha);
 
-    for (int i = 0; i < kMaxBands; ++i)
-    {
-        const BandParameters bp = getBandParameters (i);
-        auto& band = dspBands[static_cast<size_t> (i)];
-        computeBandDetectorCoeffs (bp.freqHz, bp.q, sr, band.dynState.detectorBpCoeffs);
-
-        const double dynModDb = static_cast<double> (currentDynamicGainDb[static_cast<size_t> (i)].load (std::memory_order_relaxed));
-        computeFilterCascadeCoeffs (bp, sr, gainScale, dynModDb, band.coeffs, band.activeSections);
-    }
-
-    const int sIdx = soloBandIndex.load (std::memory_order_relaxed);
-    if (sIdx >= 0 && sIdx < kMaxBands)
-    {
-        const double f0 = juce::jlimit (10.0, 0.495 * sr, static_cast<double> (soloFrequencyHz.load (std::memory_order_relaxed)));
-        const double q  = juce::jlimit (0.1, 40.0, static_cast<double> (soloBandwidthQ.load (std::memory_order_relaxed)));
-        const double w0 = 2.0 * kPi * f0 / sr;
-        const double alpha = std::sin (w0) / (2.0 * q);
-        const double invA0 = 1.0 / (1.0 + alpha);
-
-        soloBandPassCoeffs.b0 =  alpha * invA0;
-        soloBandPassCoeffs.b1 =  0.0;
-        soloBandPassCoeffs.b2 = -alpha * invA0;
-        soloBandPassCoeffs.a1 = (-2.0 * std::cos (w0)) * invA0;
-        soloBandPassCoeffs.a2 = (1.0 - alpha) * invA0;
-    }
+    soloBandPassCoeffs.b0 =  alpha * invA0;
+    soloBandPassCoeffs.b1 =  0.0;
+    soloBandPassCoeffs.b2 = -alpha * invA0;
+    soloBandPassCoeffs.a1 = (-2.0 * std::cos (w0)) * invA0;
+    soloBandPassCoeffs.a2 = (1.0 - alpha) * invA0;
 }
 
 ProQ3AudioProcessor::BandResponse ProQ3AudioProcessor::makeBandResponse (BandParameters parameters,
@@ -901,11 +887,7 @@ void ProQ3AudioProcessor::deactivateBand (int bandIndex)
     setParam (getBandParamID (bandIndex, "gain"), 0.0f);
     setParam (getBandParamID (bandIndex, "dyn_range"), 0.0f);
 
-    for (auto& st : dspBands[static_cast<size_t> (bandIndex)].states)
-        st.reset();
-    dspBands[static_cast<size_t> (bandIndex)].dynState.reset();
-    currentDynamicGainDb[static_cast<size_t> (bandIndex)].store (0.0f, std::memory_order_relaxed);
-    currentDetectorLevelDb[static_cast<size_t> (bandIndex)].store (-100.0f, std::memory_order_relaxed);
+    bandResetPending[static_cast<size_t> (bandIndex)].store (true, std::memory_order_release);
 
     int nextSel = -1;
     for (int i = 0; i < kMaxBands; ++i)
@@ -933,12 +915,14 @@ void ProQ3AudioProcessor::toggleABState()
         stateA = apvts.copyState();
         apvts.replaceState (stateB.createCopy());
         currentIsB = true;
+        stateResetPending.store (true, std::memory_order_release);
     }
     else
     {
         stateB = apvts.copyState();
         apvts.replaceState (stateA.createCopy());
         currentIsB = false;
+        stateResetPending.store (true, std::memory_order_release);
     }
 }
 
@@ -950,7 +934,18 @@ void ProQ3AudioProcessor::copyActiveToInactiveState()
         stateA = apvts.copyState();
 }
 
-void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& /*midiMessages*/)
+void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    processAudio (buffer);
+}
+
+void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<double>& buffer, juce::MidiBuffer&)
+{
+    processAudio (buffer);
+}
+
+template <typename Sample>
+void ProQ3AudioProcessor::processAudio (juce::AudioBuffer<Sample>& buffer)
 {
     juce::ScopedNoDenormals noDenormals;
 
@@ -968,12 +963,12 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     const bool autoGain     = apvts.getRawParameterValue ("global_auto_gain")->load (std::memory_order_relaxed) >= 0.5f;
     const float outGainDb   = apvts.getRawParameterValue ("global_output_gain")->load (std::memory_order_relaxed);
 
-    float* leftChannel  = mainBus.getWritePointer (0);
-    float* rightChannel = (numMainChannels > 1) ? mainBus.getWritePointer (1) : nullptr;
+    Sample* leftChannel  = mainBus.getWritePointer (0);
+    Sample* rightChannel = (numMainChannels > 1) ? mainBus.getWritePointer (1) : nullptr;
 
     // Barramento auxiliar External Side Chain (Bus 1)
-    const float* scLeft  = nullptr;
-    const float* scRight = nullptr;
+    const Sample* scLeft  = nullptr;
+    const Sample* scRight = nullptr;
     if (getBusCount (true) > 1)
     {
         auto scBus = getBusBuffer (buffer, true, 1);
@@ -987,15 +982,27 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     // Captura de sinal Pre-EQ e Sidechain para o Spectrum Analyzer
     for (int s = 0; s < numSamples; ++s)
     {
-        const float monoPre = (rightChannel != nullptr) ? 0.5f * (leftChannel[s] + rightChannel[s]) : leftChannel[s];
-        preFftFifo.pushSample (monoPre);
+        const auto monoPre = (rightChannel != nullptr) ? 0.5f * (leftChannel[s] + rightChannel[s]) : leftChannel[s];
+        preFftFifo.pushSample (static_cast<float> (monoPre));
 
         if (scLeft != nullptr)
         {
-            const float monoSc = (scRight != nullptr) ? 0.5f * (scLeft[s] + scRight[s]) : scLeft[s];
-            sidechainFftFifo.pushSample (monoSc);
+            const auto monoSc = (scRight != nullptr) ? 0.5f * (scLeft[s] + scRight[s]) : scLeft[s];
+            sidechainFftFifo.pushSample (static_cast<float> (monoSc));
         }
     }
+
+    const bool resetState = stateResetPending.exchange (false, std::memory_order_acquire);
+    for (size_t i = 0; i < dspBands.size(); ++i)
+    {
+        const bool resetBand = bandResetPending[i].load (std::memory_order_relaxed)
+                            && bandResetPending[i].exchange (false, std::memory_order_acquire);
+        if (resetState || resetBand)
+            resetBandDsp (i);
+    }
+
+    if (resetState)
+        soloBandPassState.reset();
 
     if (! globalBypass)
     {
@@ -1003,7 +1010,7 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
         if (activeSolo >= 0 && activeSolo < kMaxBands)
         {
-            updateAllFilterCoefficients();
+            updateSoloFilter (sr);
             const auto& c = soloBandPassCoeffs;
             auto& st = soloBandPassState;
 
@@ -1013,7 +1020,7 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                 const double yL = c.b0 * xL + st.z1L;
                 st.z1L = c.b1 * xL - c.a1 * yL + st.z2L;
                 st.z2L = c.b2 * xL - c.a2 * yL;
-                leftChannel[s] = static_cast<float> (yL);
+                leftChannel[s] = static_cast<Sample> (yL);
 
                 if (rightChannel != nullptr)
                 {
@@ -1021,7 +1028,7 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                     const double yR = c.b0 * xR + st.z1R;
                     st.z1R = c.b1 * xR - c.a1 * yR + st.z2R;
                     st.z2R = c.b2 * xR - c.a2 * yR;
-                    rightChannel[s] = static_cast<float> (yR);
+                    rightChannel[s] = static_cast<Sample> (yR);
                 }
             }
         }
@@ -1095,7 +1102,7 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                                 const double yL = c.b0 * xL + st.z1L;
                                 st.z1L = c.b1 * xL - c.a1 * yL + st.z2L;
                                 st.z2L = c.b2 * xL - c.a2 * yL;
-                                leftChannel[s] = static_cast<float> (yL);
+                                leftChannel[s] = static_cast<Sample> (yL);
 
                                 if (rightChannel != nullptr)
                                 {
@@ -1103,7 +1110,7 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                                     const double yR = c.b0 * xR + st.z1R;
                                     st.z1R = c.b1 * xR - c.a1 * yR + st.z2R;
                                     st.z2R = c.b2 * xR - c.a2 * yR;
-                                    rightChannel[s] = static_cast<float> (yR);
+                                    rightChannel[s] = static_cast<Sample> (yR);
                                 }
                             }
                             else if (bp.stereoMode == 1)
@@ -1112,7 +1119,7 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                                 const double yL = c.b0 * xL + st.z1L;
                                 st.z1L = c.b1 * xL - c.a1 * yL + st.z2L;
                                 st.z2L = c.b2 * xL - c.a2 * yL;
-                                leftChannel[s] = static_cast<float> (yL);
+                                leftChannel[s] = static_cast<Sample> (yL);
                             }
                             else if (bp.stereoMode == 2)
                             {
@@ -1120,7 +1127,7 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                                 const double yR = c.b0 * xR + st.z1R;
                                 st.z1R = c.b1 * xR - c.a1 * yR + st.z2R;
                                 st.z2R = c.b2 * xR - c.a2 * yR;
-                                rightChannel[s] = static_cast<float> (yR);
+                                rightChannel[s] = static_cast<Sample> (yR);
                             }
                             else if (bp.stereoMode == 3)
                             {
@@ -1133,8 +1140,8 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                                 st.z1L = c.b1 * mid - c.a1 * yMid + st.z2L;
                                 st.z2L = c.b2 * mid - c.a2 * yMid;
 
-                                leftChannel[s]  = static_cast<float> (yMid + side);
-                                rightChannel[s] = static_cast<float> (yMid - side);
+                                leftChannel[s]  = static_cast<Sample> (yMid + side);
+                                rightChannel[s] = static_cast<Sample> (yMid - side);
                             }
                             else if (bp.stereoMode == 4)
                             {
@@ -1147,8 +1154,8 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                                 st.z1R = c.b1 * side - c.a1 * ySide + st.z2R;
                                 st.z2R = c.b2 * side - c.a2 * ySide;
 
-                                leftChannel[s]  = static_cast<float> (mid + ySide);
-                                rightChannel[s] = static_cast<float> (mid - ySide);
+                                leftChannel[s]  = static_cast<Sample> (mid + ySide);
+                                rightChannel[s] = static_cast<Sample> (mid - ySide);
                             }
                         }
                     }
@@ -1181,7 +1188,7 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                                 const double yL = c.b0 * xL + st.z1L;
                                 st.z1L = c.b1 * xL - c.a1 * yL + st.z2L;
                                 st.z2L = c.b2 * xL - c.a2 * yL;
-                                leftChannel[s] = static_cast<float> (yL);
+                                leftChannel[s] = static_cast<Sample> (yL);
 
                                 if (rightChannel != nullptr)
                                 {
@@ -1189,7 +1196,7 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                                     const double yR = c.b0 * xR + st.z1R;
                                     st.z1R = c.b1 * xR - c.a1 * yR + st.z2R;
                                     st.z2R = c.b2 * xR - c.a2 * yR;
-                                    rightChannel[s] = static_cast<float> (yR);
+                                    rightChannel[s] = static_cast<Sample> (yR);
                                 }
                             }
                         }
@@ -1201,7 +1208,7 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                                 const double yL = c.b0 * xL + st.z1L;
                                 st.z1L = c.b1 * xL - c.a1 * yL + st.z2L;
                                 st.z2L = c.b2 * xL - c.a2 * yL;
-                                leftChannel[s] = static_cast<float> (yL);
+                                leftChannel[s] = static_cast<Sample> (yL);
                             }
                         }
                         else if (bp.stereoMode == 2)
@@ -1212,7 +1219,7 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                                 const double yR = c.b0 * xR + st.z1R;
                                 st.z1R = c.b1 * xR - c.a1 * yR + st.z2R;
                                 st.z2R = c.b2 * xR - c.a2 * yR;
-                                rightChannel[s] = static_cast<float> (yR);
+                                rightChannel[s] = static_cast<Sample> (yR);
                             }
                         }
                         else if (bp.stereoMode == 3)
@@ -1228,8 +1235,8 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                                 st.z1L = c.b1 * mid - c.a1 * yMid + st.z2L;
                                 st.z2L = c.b2 * mid - c.a2 * yMid;
 
-                                leftChannel[s]  = static_cast<float> (yMid + side);
-                                rightChannel[s] = static_cast<float> (yMid - side);
+                                leftChannel[s]  = static_cast<Sample> (yMid + side);
+                                rightChannel[s] = static_cast<Sample> (yMid - side);
                             }
                         }
                         else if (bp.stereoMode == 4)
@@ -1245,8 +1252,8 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                                 st.z1R = c.b1 * side - c.a1 * ySide + st.z2R;
                                 st.z2R = c.b2 * side - c.a2 * ySide;
 
-                                leftChannel[s]  = static_cast<float> (mid + ySide);
-                                rightChannel[s] = static_cast<float> (mid - ySide);
+                                leftChannel[s]  = static_cast<Sample> (mid + ySide);
+                                rightChannel[s] = static_cast<Sample> (mid - ySide);
                             }
                         }
                     }
@@ -1270,7 +1277,7 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             autoMakeupDb = juce::jlimit (-18.0, 18.0, autoMakeupDb);
         }
 
-        float linearGain = juce::Decibels::decibelsToGain (outGainDb + static_cast<float> (autoMakeupDb));
+        auto linearGain = juce::Decibels::decibelsToGain (static_cast<Sample> (outGainDb + autoMakeupDb));
         if (phaseInvert)
             linearGain = -linearGain;
 
@@ -1278,22 +1285,22 @@ void ProQ3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             mainBus.applyGain (linearGain);
     }
 
-    float peakL = 0.0f;
-    float peakR = 0.0f;
+    Sample peakL = 0;
+    Sample peakR = 0;
 
     for (int s = 0; s < numSamples; ++s)
     {
-        const float l = leftChannel[s];
-        const float r = (rightChannel != nullptr) ? rightChannel[s] : l;
+        const Sample l = leftChannel[s];
+        const Sample r = (rightChannel != nullptr) ? rightChannel[s] : l;
 
         peakL = juce::jmax (peakL, std::abs (l));
         peakR = juce::jmax (peakR, std::abs (r));
 
-        postFftFifo.pushSample (0.5f * (l + r));
+        postFftFifo.pushSample (static_cast<float> (0.5f * (l + r)));
     }
 
-    const float newDbL = juce::Decibels::gainToDecibels (peakL, -100.0f);
-    const float newDbR = juce::Decibels::gainToDecibels (peakR, -100.0f);
+    const float newDbL = static_cast<float> (juce::Decibels::gainToDecibels (peakL, Sample (-100)));
+    const float newDbR = static_cast<float> (juce::Decibels::gainToDecibels (peakR, Sample (-100)));
 
     const float prevL = outputPeakDbL.load (std::memory_order_relaxed);
     const float prevR = outputPeakDbR.load (std::memory_order_relaxed);
@@ -1407,7 +1414,7 @@ void ProQ3AudioProcessor::setStateInformation (const void* data, int sizeInBytes
             apvts.replaceState (newTree);
             stateA = apvts.copyState();
             stateB = apvts.copyState();
-            updateAllFilterCoefficients();
+            stateResetPending.store (true, std::memory_order_release);
         }
     }
 }
