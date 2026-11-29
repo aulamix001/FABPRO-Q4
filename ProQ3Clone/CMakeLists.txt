@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(ProQ3Clone VERSION 1.0.0 LANGUAGES C CXX)
+project(ProQ3Clone VERSION 1.0.1 LANGUAGES C CXX)
+
+# The Windows download must load without a separate Visual C++ redistributable.
+if(MSVC AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

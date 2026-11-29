@@ -38,6 +38,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build --config Release --parallel 3
 
+      - name: Normalize the VST3 manifest
+        run: |
+          $manifest = "build/ProQ3Clone_artefacts/Release/VST3/FABPRO-Q4.vst3/Contents/Resources/moduleinfo.json"
+          $info = Get-Content -Raw $manifest | ConvertFrom-Json
+          if (-not ($info.Classes | Where-Object Category -eq 'Audio Module Class')) {
+            throw "VST3 audio module class missing from manifest"
+          }
+          $info | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8NoBOM $manifest
+          python -m json.tool $manifest > $null
+
       - name: Run acceptance and processor tests
         run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
 
